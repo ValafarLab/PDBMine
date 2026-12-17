@@ -152,7 +152,7 @@ def main(argv=None):
 
     def workers(p):
         p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
-        p.add_argument("--dssp-timeout", type=int, default=3600, help="seconds per DSSP run")
+        p.add_argument("--dssp-timeout", type=int, default=3600, help="seconds per DSSP run (0 = no limit)")
 
     b = sub.add_parser("build", help="full build from a local mirror")
     common(b)

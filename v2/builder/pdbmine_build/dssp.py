@@ -25,7 +25,7 @@ def run_dssp(struct, tmpdir, dssp_bin="mkdssp", timeout=3600):
             os.remove(p)
     struct.make_mmcif_document().write_file(inp)
     r = subprocess.run([dssp_bin, "--output-format", "mmcif", "--calculate-accessibility", inp, out],
-                       capture_output=True, text=True, timeout=timeout)
+                       capture_output=True, text=True, timeout=timeout or None)
     if r.returncode != 0 or not os.path.exists(out):
         msg = (r.stderr.strip().splitlines() or ["no output"])[-1]
         raise RuntimeError(f"dssp exit {r.returncode}: {msg[:200]}")
