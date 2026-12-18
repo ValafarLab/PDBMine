@@ -1,0 +1,174 @@
+"""Tests on small real PDB entries (tests/data):
+
+  1d3z  NMR, 10 models, no altlocs
+  7efd  X-ray, altlocs A/B on a stretch of residues
+  1ejg  crambin at 0.54 A: altlocs A/B/C, microheterogeneity PRO/SER 22 and LEU/ILE 25
+  1aw4  DNA only (no protein rows)
+  1rwd  NMR entry that crashed DSSP in the v1 pipeline
+"""
+import json
+import os
+import shutil
+from collections import Counter
+
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+
+from pdbmine_build import cache
+from pdbmine_build.assemble import assemble
+from pdbmine_build.entry import tier1, tier2
+from pdbmine_build.export import export
+from pdbmine_build.pipeline import run_stage
+
+DATA = os.path.join(os.path.dirname(__file__), "data")
+HAVE_DSSP = shutil.which("mkdssp") is not None
+
+
+def f(pid):
+    return os.path.join(DATA, f"{pid}.cif.gz")
+
+
+def t1_df(pid):
+    entry, chains, rows, _ = tier1(f(pid))
+    return entry, chains, pd.DataFrame(rows)
+
+
+KEY = ["model", "label_asym_id", "label_seq"]
+
+
+def test_nmr_all_models():
+    entry, chains, df = t1_df("1d3z")
+    assert entry["n_models"] == 10
+    assert sorted(df.model.unique()) == list(range(1, 11))
+    assert (df.groupby("model").size() == 76).all()
+    assert (df.altloc == "").all() and df.is_first_conformer.all() and df.is_major_conformer.all()
+    assert entry["method"] == "SOLUTION NMR"
+    assert chains[0]["uniprot"] == "P62988" and chains[0]["seqres_len"] == 76
+
+
+def test_every_conformation_once():
+    _, _, df = t1_df("7efd")
+    per_pos = df.groupby(KEY).size()
+    alt_pos = df[df.n_conformers > 1].groupby(KEY).size()
+    assert len(alt_pos) > 0
+    assert (alt_pos == 2).all()  # A and B
+    assert (per_pos[per_pos.index.isin(alt_pos.index) == False] == 1).all()  # noqa: E712
+    # exactly one first and one major row per position
+    assert (df.groupby(KEY).is_first_conformer.sum() == 1).all()
+    assert (df.groupby(KEY).is_major_conformer.sum() == 1).all()
+    first = df[df.is_first_conformer & (df.n_conformers > 1)]
+    assert (first.altloc == "A").all()
+    assert not df.duplicated(KEY + ["altloc"]).any()
+    # conformers really differ somewhere (side chains at least)
+    a = df[df.altloc == "A"].set_index(KEY)
+    b = df[df.altloc == "B"].set_index(KEY)
+    both = a.join(b, rsuffix="_b", how="inner")
+    assert ((both.chi1 - both.chi1_b).abs() > 1).any() or ((both.psi - both.psi_b).abs() > 1).any()
+
+
+def test_microheterogeneity():
+    _, _, df = t1_df("1ejg")
+    r22 = df[df.auth_seq_id == 22].sort_values("altloc")
+    assert list(r22.altloc) == ["A", "B", "C"]
+    assert list(r22.resname) == ["PRO", "SER", "SER"]
+    assert r22.microheterogeneity.all() and (r22.n_conformers == 3).all()
+    assert list(r22.is_first_conformer) == [True, False, False]
+    r25 = df[df.auth_seq_id == 25].sort_values("altloc")
+    assert list(r25.resname) == ["LEU", "ILE", "ILE"]
+    assert set(df.aa[df.auth_seq_id == 22]) == {"P", "S"}
+
+
+def test_no_protein():
+    entry, chains, df = t1_df("1aw4")
+    assert len(df) == 0 and chains == []
+    assert entry["n_models"] == 7 and entry["initial_release_date"] == "1998-04-15"
+
+
+def test_angles_sane():
+    _, _, df = t1_df("7efd")
+    for c in ("phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4"):
+        v = df[c].dropna()
+        assert ((v >= -180.0001) & (v <= 180.0001)).all(), c
+    # first residue of each chain has no phi, last has no psi
+    for _, g in df[df.is_first_conformer].groupby(["model", "label_asym_id"]):
+        g = g.sort_values("label_seq")
+        assert pd.isna(g.phi.iloc[0]) and pd.isna(g.psi.iloc[-1])
+    # folded symmetric chi
+    sym = df[df.resname.isin(["ASP", "PHE", "TYR"])].chi2.dropna()
+    assert ((sym >= -90) & (sym < 90)).all()
+
+
+@pytest.mark.skipif(not HAVE_DSSP, reason="mkdssp not installed")
+@pytest.mark.parametrize("pid", ["7efd", "1ejg", "1rwd", "1d3z"])
+def test_tier2_covers_every_row(pid):
+    _, _, df = t1_df(pid)
+    cols, err, _ = tier2(f(pid))
+    t2 = pd.DataFrame(cols)
+    assert err is None
+    k = KEY + ["altloc"]
+    assert len(t2) == len(df)
+    m = df[k].merge(t2, on=k, how="left")
+    assert m.ss.notna().all() and m.acc.notna().all()
+
+
+@pytest.mark.skipif(not HAVE_DSSP, reason="mkdssp not installed")
+def test_pipeline_cache_release_export(tmp_path):
+    files = [f(p) for p in ("1d3z", "7efd", "1ejg", "1aw4", "1rwd")]
+    c, r = str(tmp_path / "cache"), str(tmp_path / "releases")
+    os.makedirs(r)
+    s1 = run_stage("t1", files, c, 2)
+    s2 = run_stage("t2", files, c, 2)
+    assert s1["error"] == 0 and s2["error"] == 0 and s1["processed"] == 5
+    # second run: everything current, nothing reprocessed
+    assert run_stage("t1", files, c, 2)["processed"] == 0
+    assert run_stage("t2", files, c, 2)["processed"] == 0
+    # a recorded DSSP failure stays cached unless retry_failed is set, which reruns only that entry
+    meta_path = cache.paths(c, "t2", "1D3Z")[1]
+    with open(meta_path) as fh:
+        meta = json.load(fh)
+    meta["error"] = "model 1 pass first: dssp exit -9: no output"
+    with open(meta_path, "w") as fh:
+        json.dump(meta, fh)
+    assert run_stage("t2", files, c, 2)["processed"] == 0
+    assert run_stage("t2", files, c, 2, retry_failed=True)["processed"] == 1
+    assert cache.read_meta(c, "t2", "1D3Z")["error"] is None
+    final, info = assemble(c, r, name="test1")
+    assert os.path.realpath(os.path.join(r, "current")) == os.path.realpath(final)
+    res = pq.read_table(os.path.join(final, "residues")).to_pandas()
+    ent = pq.read_table(os.path.join(final, "entries.parquet")).to_pandas()
+    assert info["n_entries"] == 5 and len(res) == info["n_residue_rows"]
+    assert (ent.tier2_status == "ok").all()
+    assert res.ss.notna().all() and res.rsa.notna().any()
+    # export: cutoff on release date keeps only entries released before 2000 with protein (1D3Z)
+    sel = export(os.path.join(r, "current"), str(tmp_path / "ex"), cutoff="2000-01-01", conformers="first")
+    ex = pq.read_table(str(tmp_path / "ex" / "residues.parquet")).to_pandas()
+    assert set(ex.pdb_id) == {"1D3Z"} and sel["n_entries"] == 2  # 1AW4 (DNA) kept as an entry, no residues
+    # conformer modes
+    for mode, check in (("first", "is_first_conformer"), ("major", "is_major_conformer")):
+        export(os.path.join(r, "current"), str(tmp_path / mode), conformers=mode)
+        d = pq.read_table(str(tmp_path / mode / "residues.parquet")).to_pandas()
+        assert d[check].all() and not d.duplicated(["pdb_id"] + KEY).any()
+    export(os.path.join(r, "current"), str(tmp_path / "all"), conformers="all")
+    assert len(pq.read_table(str(tmp_path / "all" / "residues.parquet"))) == len(res)
+    # exclusion list
+    (tmp_path / "ex.txt").write_text("# test\n7efd\n")
+    export(os.path.join(r, "current"), str(tmp_path / "ex2"), exclude_file=str(tmp_path / "ex.txt"))
+    assert "7EFD" not in set(pq.read_table(str(tmp_path / "ex2" / "residues.parquet")).to_pandas().pdb_id)
+    # a release that shrinks a lot is refused, current stays
+    cache.remove(c, "7EFD")
+    cache.remove(c, "1EJG")
+    with pytest.raises(RuntimeError, match="release check failed"):
+        assemble(c, r, name="test2")
+    assert os.path.realpath(os.path.join(r, "current")) == os.path.realpath(final)
+    with open(os.path.join(r, "current", "build_info.json")) as fh:
+        assert json.load(fh)["release"] == "test1"
+
+
+def test_counts_match_conformer_rule():
+    """Rows = residues (first pass) + residues having each further label."""
+    _, _, df = t1_df("1ejg")
+    first = df[df.is_first_conformer]
+    extra = df[~df.is_first_conformer]
+    assert len(first) == first.groupby(KEY).ngroups
+    assert Counter(extra.altloc) and set(extra.altloc) <= {"B", "C"}
