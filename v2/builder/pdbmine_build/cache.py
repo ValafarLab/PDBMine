@@ -62,10 +62,13 @@ def write(cache, stage, pdb_id, table, meta):
     _write_atomic(mp, dump)  # meta last: its presence marks the entry complete
 
 
-def is_current(cache, stage, pdb_id, path, versions, quick=True):
-    """True if the cached stage result matches this source file and tool versions."""
+def is_current(cache, stage, pdb_id, path, versions, quick=True, retry_failed=False):
+    """True if the cached stage result matches this source file and tool versions.
+    With retry_failed, a result that recorded an error (e.g. DSSP killed) is not current."""
     meta = read_meta(cache, stage, pdb_id)
     if not meta or meta.get("schema_version") != SCHEMA_VERSION or meta.get("versions") != versions:
+        return False
+    if retry_failed and meta.get("error"):
         return False
     src = meta.get("source", {})
     st = os.stat(path)

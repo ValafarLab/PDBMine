@@ -72,7 +72,8 @@ def cmd_build(args):
     s1 = run_stage("t1", files, args.cache, args.workers, last_modified=lm, force=args.force)
     _report(s1)
     if not args.tier1_only:
-        s2 = run_stage("t2", files, args.cache, args.workers, dssp_timeout=args.dssp_timeout, force=args.force)
+        s2 = run_stage("t2", files, args.cache, args.workers, dssp_timeout=args.dssp_timeout, force=args.force,
+                       retry_failed=args.retry_failed)
         _report(s2)
     if not args.no_assemble:
         _publish(args, {"source": "mirror", "versions_t1": versions("t1"),
@@ -162,6 +163,7 @@ def main(argv=None):
     b.add_argument("--no-assemble", action="store_true")
     b.add_argument("--offline", action="store_true", help="don't fetch the PDB holdings list")
     b.add_argument("--force", action="store_true", help="reprocess even if the cache is current")
+    b.add_argument("--retry-failed", action="store_true", help="rerun DSSP for entries whose cached tier 2 recorded an error")
     b.add_argument("--limit", type=int, help="only the first N files (testing)")
     b.set_defaults(fn=cmd_build)
 

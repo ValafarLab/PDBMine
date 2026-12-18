@@ -123,6 +123,16 @@ def test_pipeline_cache_release_export(tmp_path):
     # second run: everything current, nothing reprocessed
     assert run_stage("t1", files, c, 2)["processed"] == 0
     assert run_stage("t2", files, c, 2)["processed"] == 0
+    # a recorded DSSP failure stays cached unless retry_failed is set, which reruns only that entry
+    meta_path = cache.paths(c, "t2", "1D3Z")[1]
+    with open(meta_path) as fh:
+        meta = json.load(fh)
+    meta["error"] = "model 1 pass first: dssp exit -9: no output"
+    with open(meta_path, "w") as fh:
+        json.dump(meta, fh)
+    assert run_stage("t2", files, c, 2)["processed"] == 0
+    assert run_stage("t2", files, c, 2, retry_failed=True)["processed"] == 1
+    assert cache.read_meta(c, "t2", "1D3Z")["error"] is None
     final, info = assemble(c, r, name="test1")
     assert os.path.realpath(os.path.join(r, "current")) == os.path.realpath(final)
     res = pq.read_table(os.path.join(final, "residues")).to_pandas()

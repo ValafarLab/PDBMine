@@ -50,12 +50,13 @@ def _t2_job(args):
 
 
 def run_stage(stage, files, cache_dir, workers, last_modified=None, dssp_timeout=3600, force=False,
-              progress_every=60.0):
+              retry_failed=False, progress_every=60.0):
     """Process `files` for a stage, skipping entries whose cache is current. Returns a summary dict."""
     ver = versions(stage)
     if stage == "t2" and not ver["dssp"]:
         raise RuntimeError("mkdssp not found; tier 2 needs DSSP 4")
-    todo = [f for f in files if force or not cache.is_current(cache_dir, stage, pdb_id_from_path(f), f, ver)]
+    todo = [f for f in files if force or not cache.is_current(cache_dir, stage, pdb_id_from_path(f), f, ver,
+                                                                       retry_failed=retry_failed)]
     log.info("%s: %d files, %d need processing (%d current)", stage, len(files), len(todo), len(files) - len(todo))
     if stage == "t1":
         lm = last_modified or {}
