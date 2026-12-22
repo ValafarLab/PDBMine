@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pdbmine_service.app import create_app
 from pdbmine_service.config import Config
 from pdbmine_service.index import build
+from pdbmine_service.search import THREE_TO_ONE
 
 RUBREDOXIN = "AKYVCKICGYIYDEDAGDPDNGVSPG"
 
@@ -205,11 +206,90 @@ def test_one_address_cannot_take_every_connection():
         jobs = [call(b"1.1.1.1, 9.9.9.9"), call(b"2.2.2.2, 9.9.9.9"), call(b"3.3.3.3, 9.9.9.9"), call(b"8.8.8.8"),
                 call(b"9.9.9.9", "/web/app.js")]
         await asyncio.sleep(0.01)
-        assert codes == [429]
+        assert codes == [429, 429]
         hold.set()
         await asyncio.gather(*jobs)
-        assert codes == [429, 200, 200, 200, 200] and not limit.active
+        assert codes == [429, 429, 200, 200, 200] and not limit.active
     asyncio.run(run())
+    from pdbmine_service.app import _network
+    assert _network("2001:db8::1") == _network("2001:db8::ffff") != _network("2001:db8:0:1::1")
+    assert _network("8.8.8.8") == "8.8.8.8" and _network("nonsense") == "nonsense"
+
+
+def test_large_answer_counts_until_it_is_taken():
+    import asyncio
+
+    from pdbmine_service.app import ClientLimit
+    got, body, scope = [], bytes(range(256)) * 1000, {"type": "http", "path": "/", "headers": [], "client": ("1.1.1.1", 1)}
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": body})
+
+    class Connection:           # like uvicorn's: `send` belongs to an object with the transport
+        def __init__(self, stuck):
+            self.stuck, self.transport, self.aborted = stuck, self, False
+
+        def abort(self):
+            self.aborted = True
+
+        async def send(self, msg):
+            if msg["type"] == "http.response.body":
+                got.append(msg)
+                if self.stuck and len(got) > 1:
+                    await asyncio.sleep(60)
+
+    async def run():
+        limit, good, bad = ClientLimit(app, 2, stall=0.05), Connection(False), Connection(True)
+        await limit(scope, None, good.send)
+        assert b"".join(m["body"] for m in got) == body and max(len(m["body"]) for m in got) <= 65536
+        assert [m["more_body"] for m in got] == [True] * (len(got) - 1) + [False] and not good.aborted
+        got.clear()
+        task = asyncio.create_task(limit(scope, None, bad.send))
+        await asyncio.sleep(0.01)
+        assert limit.active == {"1.1.1.1": 1}
+        await task
+        assert bad.aborted and not limit.active
+    asyncio.run(run())
+
+
+def test_slow_request_is_given_up():
+    import asyncio
+
+    from pdbmine_service.app import BodyLimit
+    codes = []
+
+    async def receive():
+        await asyncio.sleep(0.02)
+        return {"type": "http.request", "body": b"x", "more_body": True}
+
+    async def send(msg):
+        codes.append(msg.get("status"))
+    asyncio.run(BodyLimit(None, 1000, 0.1)({"type": "http", "method": "POST", "path": "/web/x"}, receive, send))
+    assert codes[0] == 408
+
+
+def test_oldest_target_lists_go_first(setup):
+    state = setup[1]
+    old, state.cfg.max_stored = state.cfg.max_stored, 25
+    paths = [os.path.join(state.cfg.results, f"{k}.targets") for k in "abc"]
+    for i, p in enumerate(paths):
+        with open(p, "w") as f:
+            f.write("x" * 10)
+        os.utime(p, (time.time() - 100 + i,) * 2)
+    state.clean_results()
+    state.cfg.max_stored = old
+    assert [os.path.exists(p) for p in paths] == [False, True, True]
+    [os.remove(p) for p in paths[1:]]
+
+
+def test_long_searches_stop_between_steps(setup):
+    from pdbmine_service.search import BadRequest
+    state = setup[1]
+    s = state.searcher
+    with state.slot(seconds=-1), pytest.raises(BadRequest, match="too long"):
+        s.angle("phi", s.find("A"), 0)
+    s.angle("phi", s.find("A"), 0)          # no limit outside a turn
 
 
 def test_two_large_searches_take_turns(setup):
@@ -257,6 +337,11 @@ def test_long_window_in_v1_layout(c, release):
     assert r.status_code == 200
     names = tarfile.open(fileobj=io.BytesIO(r.content)).getnames()
     assert f"fragment_data/000_{seq}_summary.csv" in names
+    three = "".join({v: k for k, v in THREE_TO_ONE.items()}[a] for a in seq)
+    r = c.post("/v2/api/export", json={"sequence": three, "code_length": 3, "window": 100, "format": "v1"})
+    names = tarfile.open(fileobj=io.BytesIO(r.content)).getnames()
+    assert f"fragment_data/000_{three[:200]}_summary.csv" in names
+    assert max(len(part) for n in names for part in n.split("/")) <= 255
 
 
 def test_new_release_is_picked_up(setup, release):

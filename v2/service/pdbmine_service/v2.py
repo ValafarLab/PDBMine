@@ -265,7 +265,7 @@ def router(state):
             raise BadRequest("the window is longer than the sequence")
         f = q.filters.model_dump()
         uid = f.pop("exclude_targets")
-        chains = tuple(targets.load(uid)[1].tolist()) if uid else ()
+        chains = tuple(targets.load(uid, s)[1].tolist()) if uid else ()
         flt = Filters(**{k: tuple(v) if isinstance(v, list) else v for k, v in f.items()}, exclude_chains=chains)
         s.chain_mask(flt)                       # reports a bad filter before any searching
         return s, [seq[i:i + q.window] for i in range(len(seq) - q.window + 1)], flt
@@ -275,12 +275,18 @@ def router(state):
             raise BadRequest(f"there are {len(frames)} windows, counted from 0")
         return frames[i]
 
+    def sizes(s, frames):
+        """How many fragments each window reads."""
+        out = [s.count_unfiltered(f) for f in frames]
+        if sum(out) > cfg.max_scan:
+            raise BadRequest(f"this would read {sum(out):,} fragments; use a longer window")
+        return out
+
     @contextmanager
-    def reading(s, frames):
-        n = sum(s.count_unfiltered(f) for f in frames)
-        if n > cfg.max_scan:
-            raise BadRequest(f"this would read {n:,} fragments; use a longer window")
-        with state.reading(n):
+    def reading(s, frames, one_by_one=False):
+        """Memory for the matches of these windows, or for the largest when they are not kept."""
+        n = sizes(s, frames)
+        with state.reading(max(n) if one_by_one else sum(n)):
             yield
 
     def select(s, m, region, frame, w):
@@ -326,7 +332,7 @@ def router(state):
         t = time.perf_counter()
         s, frames, flt = prepare(q)
         seen = dict.fromkeys(frames)
-        with reading(s, seen):
+        with reading(s, seen, one_by_one=True):
             for f in seen:
                 state.check_time()
                 seen[f] = s.counts(s.find(f, flt))
@@ -349,7 +355,7 @@ def router(state):
         where = {}
         for i, f in enumerate(frames):
             where.setdefault(f, []).append(i)
-        with reading(s, where):
+        with reading(s, where, one_by_one=True):
             for f, at in where.items():
                 state.check_time()
                 m = s.find(f, flt)
@@ -449,12 +455,17 @@ def router(state):
         ext = "tar" if q.format == "v1" else q.format
         fd, path = tempfile.mkstemp(prefix="export_", suffix="." + ext, dir=cfg.results)
 
+        def found_in(i):
+            """The matches to export. Memory is held only while looking: the limits below bound what is kept."""
+            state.check_time()
+            with state.reading(size_of[i]):
+                return select(s, s.find(frames[i], flt), q.region, i, w)
+
         def v1_frames():
             """The same filters and region, but v1's one file per match."""
             found, n = [], 0
             for i in use:
-                state.check_time()
-                found.append((i, select(s, s.find(frames[i], flt), q.region, i, w)))
+                found.append((i, found_in(i)))
                 n += len(found[-1][1])
                 if n * w > cfg.max_v1_residues or n > cfg.max_v1_files:
                     raise BadRequest(f"too many matches for the v1 format, which stops at {cfg.max_v1_files:,} matches or "
@@ -462,35 +473,36 @@ def router(state):
             for i, m in found:
                 state.check_time()
                 names, tag, phi, psi = frame_matches(s, m, w)
-                yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])}", frames[i], i, [names[k] for k in tag],
+                # A file name can have 255 characters; the number in front keeps shortened ones apart
+                yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])[:200]}", frames[i], i, [names[k] for k in tag],
                        phi.tolist(), psi.tolist())
         os.close(fd)
         try:
-            with reading(s, [frames[i] for i in use]):
-                writer = None
-                if q.format == "v1":
-                    text = "".join(q.sequence.split()).upper()
-                    spelled = [text[k:k + q.code_length] for k in range(0, len(text), q.code_length)]
-                    write_tar(path, v1_frames(), state.check_time)
-                for i in use if q.format != "v1" else ():
-                    m = select(s, s.find(frames[i], flt), q.region, i, w)
-                    rows += len(m) * w
-                    if rows > cfg.max_export_rows:
-                        raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
-                                         "or export one window at a time")
-                    size = max(1, 140_000 // w)
-                    for at in range(0, max(len(m), 1), size):
-                        state.check_time()
-                        part = m[at:at + size]
-                        cols = reader.table(part, w, i, i)
-                        cols["match"] = pa.array(np.repeat(np.arange(at, at + len(part), dtype=np.int32), w))
-                        t = pa.table(cols)
-                        if writer is None:
-                            writer = pacsv.CSVWriter(path, t.schema) if q.format == "csv" else \
-                                pq.ParquetWriter(path, t.schema, compression="zstd")
-                        writer.write_table(t)
-                if writer:
-                    writer.close()
+            size_of = dict(zip(use, sizes(s, [frames[i] for i in use])))
+            writer = None
+            if q.format == "v1":
+                text = "".join(q.sequence.split()).upper()
+                spelled = [text[k:k + q.code_length] for k in range(0, len(text), q.code_length)]
+                write_tar(path, v1_frames(), state.check_time)
+            for i in use if q.format != "v1" else ():
+                m = found_in(i)
+                rows += len(m) * w
+                if rows > cfg.max_export_rows:
+                    raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
+                                     "or export one window at a time")
+                size = max(1, 140_000 // w)
+                for at in range(0, max(len(m), 1), size):
+                    state.check_time()
+                    part = m[at:at + size]
+                    cols = reader.table(part, w, i, i)
+                    cols["match"] = pa.array(np.repeat(np.arange(at, at + len(part), dtype=np.int32), w))
+                    t = pa.table(cols)
+                    if writer is None:
+                        writer = pacsv.CSVWriter(path, t.schema) if q.format == "csv" else \
+                            pq.ParquetWriter(path, t.schema, compression="zstd")
+                    writer.write_table(t)
+            if writer:
+                writer.close()
         except BaseException:
             os.remove(path)
             raise
@@ -508,8 +520,9 @@ def router(state):
     @r.get("/targets/{uid}")
     @heavy
     def target_result(uid: str):
-        res, chains = targets.load(uid)
-        entries = np.unique(state.get().a["chain_entry"][chains])
+        s = state.get()
+        res, chains = targets.load(uid, s)
+        entries = np.unique(s.a["chain_entry"][chains])
         return {"id": uid, "release": res["release"], "identity": res["identity"], "coverage": res["coverage"],
                 "excluded_chains": len(chains), "excluded_entries": len(entries), "targets": res["targets"]}
 

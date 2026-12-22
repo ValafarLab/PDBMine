@@ -1,4 +1,6 @@
 """The web application."""
+import asyncio
+import ipaddress
 import logging
 import os
 
@@ -45,48 +47,91 @@ class Headers:
         await self.app(scope, receive, with_headers if scope["type"] == "http" else send)
 
 
-class ClientLimit:
-    """Refuse an address that already has many API requests in progress, downloads included."""
+PIECE = 65536
 
-    def __init__(self, app, limit):
-        self.app, self.limit, self.active = app, limit, {}
+
+def _network(address):
+    """An IPv6 visitor has a whole /64 to choose addresses from, so it counts as one."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else address
+
+
+class ClientLimit:
+    """Refuse an address that already has many requests in progress. An answer counts until it is sent, and a visitor
+    who stops taking it is disconnected."""
+
+    def __init__(self, app, limit, stall=60):
+        self.app, self.limit, self.stall, self.active = app, limit, stall, {}
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or "/api/" not in scope["path"]:
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
         # The proxy appends the address it saw; anything before that was sent by the visitor
         via = [v for k, v in scope["headers"] if k == b"x-forwarded-for"]
-        who = via[-1].rsplit(b",", 1)[-1].strip() if via else (scope.get("client") or ("",))[0]
+        who = _network(via[-1].rsplit(b",", 1)[-1].strip().decode("latin-1") if via else (scope.get("client") or ("",))[0])
+
+        async def in_pieces(msg):
+            # The server waits for the visitor only between pieces; one large piece would be sent after we stop counting
+            body = msg.get("body", b"")
+            pieces = [msg] if len(body) <= PIECE else [
+                {**msg, "body": body[i:i + PIECE], "more_body": msg.get("more_body", False) or i + PIECE < len(body)}
+                for i in range(0, len(body), PIECE)]
+            nonlocal unfinished
+            unfinished = True
+            for p in pieces:
+                try:
+                    async with asyncio.timeout(self.stall):
+                        await send(p)
+                except TimeoutError:
+                    raise ConnectionResetError("the visitor stopped reading") from None
+            unfinished = msg["type"] == "http.response.start" or msg.get("more_body", False)
         if self.active.get(who, 0) >= self.limit:
-            return await JSONResponse({"error": "too many requests at once; wait for some to finish"}, 429)(scope, receive, send)
-        self.active[who] = self.active.get(who, 0) + 1
+            return await refuse("too many requests at once; wait for some to finish", 429)(scope, receive, send)
+        self.active[who], unfinished = self.active.get(who, 0) + 1, False
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, in_pieces)
+        except ConnectionResetError:
+            log.info("dropped a visitor who stopped reading")
         finally:
+            transport = getattr(getattr(send, "__self__", None), "transport", None)      # uvicorn's
+            if unfinished and transport:
+                transport.abort()       # closing would wait for the visitor to take the rest
             self.active[who] -= 1
             if not self.active[who]:
                 del self.active[who]
 
 
+def refuse(why, code):
+    """An answer to a request that was not read to its end, so the connection cannot be used again."""
+    return JSONResponse({"error": why}, code, {"connection": "close"})
+
+
 class BodyLimit:
     """Refuse oversized request bodies, whether or not they declare their length."""
 
-    def __init__(self, app, limit):
-        self.app, self.limit = app, limit
+    def __init__(self, app, limit, seconds=60):
+        self.app, self.limit, self.seconds = app, limit, seconds
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         size, chunks, more = 0, [], scope["method"] in ("POST", "PUT", "PATCH")
-        while more:
-            msg = await receive()
-            if msg["type"] == "http.disconnect":
-                return
-            size += len(msg.get("body", b""))
-            if size > self.limit:
-                return await JSONResponse({"error": "the request is too large"}, 413)(scope, receive, send)
-            chunks.append(msg.get("body", b""))
-            more = msg.get("more_body", False)
+        try:
+            async with asyncio.timeout(self.seconds):
+                while more:
+                    msg = await receive()
+                    if msg["type"] == "http.disconnect":
+                        return
+                    size += len(msg.get("body", b""))
+                    if size > self.limit:
+                        return await refuse("the request is too large", 413)(scope, receive, send)
+                    chunks.append(msg.get("body", b""))
+                    more = msg.get("more_body", False)
+        except TimeoutError:
+            return await refuse("the request took too long to arrive", 408)(scope, receive, send)
         body, sent = b"".join(chunks), False
 
         async def replay():
@@ -103,9 +148,9 @@ def create_app(cfg=None):
     state = State(cfg)
     app = FastAPI(title="PDBMine", version=__version__, root_path=cfg.root_path, docs_url=None, redoc_url=None)
     app.state.pdbmine = state
-    app.add_middleware(BodyLimit, limit=cfg.max_body)
-    app.add_middleware(ClientLimit, limit=cfg.max_per_client)
+    app.add_middleware(BodyLimit, limit=cfg.max_body, seconds=cfg.max_stall)
     app.add_middleware(Headers)
+    app.add_middleware(ClientLimit, limit=cfg.max_per_client, stall=cfg.max_stall)      # outermost: talks to uvicorn
     app.include_router(v2.router(state))
 
     def answer(code):

@@ -45,7 +45,9 @@ class State:
         log.info("loaded release %s in %.0f s", ix.release, time.time() - t)
         if self.cfg.warm == "all":
             threading.Thread(target=self._warm_rest, args=(ix,), daemon=True).start()
-        return Searcher(ix)
+        s = Searcher(ix)
+        s.check = self.check_time
+        return s
 
     def _warm_rest(self, ix):
         t = time.time()
@@ -92,11 +94,12 @@ class State:
         try:
             yield
         finally:
+            self._local.until = float("inf")
             self._slots.release()
 
     def check_time(self):
-        """Call between steps of heavy work, inside `slot`."""
-        if time.monotonic() > self._local.until:
+        """Call between steps of heavy work. There is only a limit inside `slot`."""
+        if time.monotonic() > getattr(self._local, "until", float("inf")):
             raise BadRequest("this takes too long; use a shorter sequence, a longer window or one window at a time")
 
     @contextmanager
@@ -154,10 +157,18 @@ class State:
                 log.exception("could not remove old results")
 
     def clean_results(self):
-        limit = time.time() - self.cfg.results_days * 86400
+        """Remove target lists that are old, then the oldest while they take too much room."""
+        limit, room, lists = time.time() - self.cfg.results_days * 86400, self.cfg.max_stored, []
         for d in os.scandir(self.cfg.results):
             try:
-                if d.name.endswith(".targets") and d.stat().st_mtime < limit:
-                    os.remove(d.path)
+                if d.name.endswith(".targets"):
+                    lists.append((d.stat().st_mtime, d.stat().st_size, d.path))
             except FileNotFoundError:
                 pass
+        for used, size, path in sorted(lists, reverse=True):
+            room -= size
+            if used < limit or room < 0:
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass

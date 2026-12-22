@@ -85,7 +85,8 @@ class Tables:
 
 def write_tar(path, frames, check=lambda: None):
     """frames: (name, fragment, first residue, tag of each match, phi, psi), in tenths."""
-    with tempfile.TemporaryFile(dir=os.path.dirname(path)) as f, tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as tar:
+    # Named like an export, so it counts toward the disk they may use
+    with tempfile.NamedTemporaryFile(prefix="export_", dir=os.path.dirname(path)) as f, tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as tar:
         residues, n_done = Tables(f), 0
         for name, frag, first, tags, phi, psi in frames:
             seen, summary = {}, (name, "summary")

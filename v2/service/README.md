@@ -13,7 +13,7 @@ docker run --rm -v $PWD:/data --user $(id -u):$(id -g) pdbmine-service \
 
 docker run -d --name pdbmine -p 127.0.0.1:8077:8077 --restart unless-stopped \
   --read-only --tmpfs /tmp:size=64m --memory 6g --memory-swap 6g --cpus 4 --pids-limit 256 \
-  --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=20m --log-opt max-file=5 \
+  --cap-drop ALL --security-opt no-new-privileges --init --log-opt max-size=20m --log-opt max-file=5 \
   -v $PWD/index:/data/index:ro -v $PWD/releases:/data/releases:ro -v pdbmine-results:/data/results pdbmine-service
 ```
 
@@ -25,14 +25,15 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 | `PDBMINE_ROOT_PATH` | | path prefix behind a proxy, e.g. `/PDBMine` |
 | `PDBMINE_WARM` | `core` | read into memory at start: `none`, `core`, or `all`. `all` suits slow disks; the memory limit must exceed the index size |
 | `PDBMINE_MAX_CONCURRENT`, `PDBMINE_MAX_WAITING` | 4, 20 | heavy requests at once, and waiting up to 20 s; others get 503 |
-| `PDBMINE_MAX_CONNECTIONS`, `PDBMINE_MAX_PER_CLIENT` | 60, 24 | connections in all, and API requests at once from one address (the last one in `X-Forwarded-For`) |
+| `PDBMINE_MAX_CONNECTIONS`, `PDBMINE_MAX_PER_CLIENT` | 60, 24 | connections in all, and requests at once from one address (the last one in `X-Forwarded-For`; an IPv6 /64 counts as one) |
 | `PDBMINE_MAX_SECONDS` | 60 | time for one request; exports get five times this |
 | `PDBMINE_MAX_SCAN` | 30,000,000 | fragments read at once, by all requests together |
 | `PDBMINE_MAX_PAGE` | 50,000 | residues in one JSON answer |
 | `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export; the second is for the `v1` format |
 | `PDBMINE_MAX_V1_FILES` | 1,000,000 | matches in one `v1` export, where each is a file |
 | `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once, and disk held by those not yet downloaded |
-| `PDBMINE_MAX_DOWNLOAD` | 1800 | seconds one download may take |
+| `PDBMINE_MAX_DOWNLOAD`, `PDBMINE_MAX_STALL` | 1800, 60 | seconds one download may take, and that a visitor may take to send a request or accept 64 KB |
+| `PDBMINE_MAX_STORED` | 1 GB | target lists kept; the oldest are removed first |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long target lists are kept |
 
 The remaining limits are in `pdbmine_service/config.py`. There is no login. Publish the port on
@@ -75,7 +76,7 @@ prefix without a slash:
 
 ```apache
 RedirectMatch ^/PDBMine$ /PDBMine/
-ProxyPass        /PDBMine/ http://127.0.0.1:8077/ disablereuse=On timeout=330
+ProxyPass        /PDBMine/ http://127.0.0.1:8077/ disablereuse=On timeout=400
 ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/
 <Location /PDBMine/>
     LimitRequestBody 1000000
@@ -85,7 +86,11 @@ ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/
 ```
 
 Without `disablereuse`, connections Apache keeps open would count toward `PDBMINE_MAX_CONNECTIONS`. Keep that limit well
-under Apache's `MaxRequestWorkers`, so slow downloads cannot use up the workers of other sites.
+under Apache's `MaxRequestWorkers`: it bounds the workers that slow downloads can take from other sites.
+
+Leave about 10 GB of disk for `/data/results`: `PDBMINE_MAX_DISK` is checked when an export starts, and two can be in
+progress. Give each container its own results volume, because the service clears unfinished files when it starts. When all
+connections are in use the health check fails too; that alone does not restart the container.
 
 ## Tests
 

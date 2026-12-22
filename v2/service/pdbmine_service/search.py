@@ -136,6 +136,7 @@ class Matches:
 class Searcher:
     def __init__(self, index):
         self.ix = index
+        self.check = lambda: None        # called between steps; may raise to stop a long search
         a = self.a = index.a
         self.run_first = np.zeros(len(a["run_chain"]), bool)
         self.run_first[index.run_order[index.chain_runs[:-1][np.diff(index.chain_runs) > 0]]] = True
@@ -147,6 +148,11 @@ class Searcher:
         self.het = np.flatnonzero(a["alt_aa"] != a["aa"][self.alt_pos])
         self._chain_masks, self._lock = OrderedDict(), Lock()
         self._found, self._n_found = OrderedDict(), 0
+
+    def steps(self, n, size):
+        for i in range(0, n, size):
+            self.check()
+            yield i
 
     # ------------------------------------------------------------ finding ---
     def _prefix(self, rank, k):
@@ -260,7 +266,7 @@ class Searcher:
         m = Matches(pos, conf, pos)      # runs are not known yet and not needed
         size = chunk(len(codes))
         ok = np.concatenate([(self.read("aa", m[i:i + size], len(codes)) == codes).all(axis=1)
-                             for i in range(0, len(pos), size)] or [np.zeros(0, bool)])
+                             for i in self.steps(len(pos), size)] or [np.zeros(0, bool)])
         return pos[ok], conf[ok]
 
     # ---------------------------------------------------------- filtering ---
@@ -351,7 +357,7 @@ class Searcher:
         if flt.max_bfactor is not None or flt.min_occupancy is not None or flt.exclude_modified:
             ok = np.ones(len(m), bool)
             size = chunk(w)
-            for i in range(0, len(m), size):
+            for i in self.steps(len(m), size):
                 part, k = m[i:i + size], ok[i:i + size]
                 if flt.max_bfactor is not None:
                     k &= (self.read("bfactor", part, w) <= flt.max_bfactor).all(axis=1)
@@ -460,7 +466,7 @@ class Searcher:
     def ss_counts(self, m, w):
         """Secondary structure composition at each position of the fragment."""
         n = np.zeros((w, len(SS_CODES)), np.int64)
-        for i in range(0, len(m), chunk(w)):
+        for i in self.steps(len(m), chunk(w)):
             ss = self.read("ss", m[i:i + chunk(w)], w)
             for j in range(w):
                 n[j] += np.bincount(ss[:, j], minlength=len(SS_CODES))
@@ -471,7 +477,7 @@ class Searcher:
         if name not in ANGLES:
             raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
         out = [self.read(name, Matches(m.pos[i:i + CHUNK] + offset, m.conf[i:i + CHUNK], m.run[i:i + CHUNK]), 1)[:, 0]
-               for i in range(0, len(m), CHUNK)]
+               for i in self.steps(len(m), CHUNK)]
         return np.concatenate(out).astype(np.int64) if out else np.zeros(0, np.int64)
 
     def in_region(self, m, offset, x, y, x_range, y_range):
@@ -491,7 +497,7 @@ class Searcher:
         if any(a not in ANGLES for a in angles):
             raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
         n = np.zeros((w, 2, bins), np.int64)
-        for i in range(0, len(m), chunk(w)):
+        for i in self.steps(len(m), chunk(w)):
             v = [self.read(a, m[i:i + chunk(w)], w).astype(np.int64) for a in angles]
             ok = (v[0] > -32768) & (v[1] > -32768)
             for k in range(2):

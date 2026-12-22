@@ -18,7 +18,7 @@ class Config:
     max_sequence: int = _int("PDBMINE_MAX_SEQUENCE", 3000)                 # residues in one query
     max_window: int = _int("PDBMINE_MAX_WINDOW", 100)
     max_connections: int = _int("PDBMINE_MAX_CONNECTIONS", 60)             # in all; keep well under the proxy's limit
-    max_per_client: int = _int("PDBMINE_MAX_PER_CLIENT", 24)               # API requests at once from one address
+    max_per_client: int = _int("PDBMINE_MAX_PER_CLIENT", 24)               # requests at once from one address
     max_waiting: int = _int("PDBMINE_MAX_WAITING", 20)                     # requests queued for a turn; more get 503
     max_exports: int = _int("PDBMINE_MAX_EXPORTS", 2)                      # exports being written at once
     max_seconds: int = _int("PDBMINE_MAX_SECONDS", 60)                     # one request; exports get five times this
@@ -28,7 +28,9 @@ class Config:
     max_v1_files: int = _int("PDBMINE_MAX_V1_FILES", 1_000_000)            # matches in one, each a file
     max_export_rows: int = _int("PDBMINE_MAX_EXPORT_ROWS", 5_000_000)
     max_disk: int = _int("PDBMINE_MAX_DISK", 4_000_000_000)                # bytes of exports waiting to be downloaded
+    max_stored: int = _int("PDBMINE_MAX_STORED", 1_000_000_000)            # bytes of target lists; the oldest go first
     max_download: int = _int("PDBMINE_MAX_DOWNLOAD", 1800)                 # seconds one download may take
+    max_stall: int = _int("PDBMINE_MAX_STALL", 60)                         # seconds to send a request, or take 64 KB
     max_body: int = _int("PDBMINE_MAX_BODY", 1_000_000)                    # bytes
     mmseqs: str = os.environ.get("PDBMINE_MMSEQS", "mmseqs")
     mmseqs_seconds: int = _int("PDBMINE_MMSEQS_SECONDS", 300)

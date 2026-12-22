@@ -85,7 +85,8 @@ class Targets:
             os.replace(tmp, os.path.dirname(db))
         return db
 
-    def _run(self, *args, timeout=900):
+    def _run(self, *args, until=None):
+        timeout = 900 if until is None else max(1, until - time.monotonic())
         p = subprocess.Popen([self.cfg.mmseqs, *map(str, args), "-v", "1"], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, start_new_session=True)
         try:
@@ -107,6 +108,7 @@ class Targets:
             raise BadRequest("identity must be between 20 and 100 percent")
         if not 0.1 <= coverage <= 1:
             raise BadRequest("coverage must be between 0.1 and 1")
+        coverage = round(coverage, 2)
         seqs = parse_fasta(fasta)
         s = self.state.get()
         digest = hashlib.sha256(json.dumps([2, s.ix.release, identity, coverage, seqs]).encode()).hexdigest()
@@ -131,23 +133,25 @@ class Targets:
                            "chains": chains, "targets": [{"name": n, "length": len(q), **x}
                                                          for (n, q), x in zip(seqs, found)]}, f)
             os.replace(path + ".tmp", path)
+            self.state.clean_results()
         os.utime(path)
         return uid
 
     def _search(self, s, seqs, identity, coverage):
         ix, t = s.ix, time.time()
         db = self._database(ix)
+        until = time.monotonic() + self.cfg.mmseqs_seconds      # for the steps below together
         with tempfile.TemporaryDirectory(prefix="targets_", dir=self.cfg.results) as d:
             q = os.path.join(d, "q.fasta")
             with open(q, "w") as f:
                 f.writelines(f">{i}\n{x}\n" for i, (_, x) in enumerate(seqs))
-            self._run("createdb", q, os.path.join(d, "q"), "--dbtype", "1")
+            self._run("createdb", q, os.path.join(d, "q"), "--dbtype", "1", until=until)
             self._run("search", os.path.join(d, "q"), db, os.path.join(d, "r"), os.path.join(d, "tmp"),
                       "-s", "7.5", "-e", "0.001", "--max-seqs", "20000", "--min-seq-id", identity / 100,
                       "--alignment-mode", "3", "--threads", self.cfg.mmseqs_threads,
-                      "--split-memory-limit", self.cfg.mmseqs_memory, timeout=self.cfg.mmseqs_seconds)
+                      "--split-memory-limit", self.cfg.mmseqs_memory, until=until)
             self._run("convertalis", os.path.join(d, "q"), db, os.path.join(d, "r"), os.path.join(d, "out.tsv"),
-                      "--format-output", "query,target,fident,alnlen,qlen,tlen")
+                      "--format-output", "query,target,fident,alnlen,qlen,tlen", until=until)
             names = ["query", "target", "ident", "aln", "qlen", "tlen"]
             path = os.path.join(d, "out.tsv")
             hit = {k: np.zeros(0, np.int64) for k in names} if not os.path.getsize(path) else {
@@ -176,14 +180,13 @@ class Targets:
         top = np.lexsort((names, -best))[:20]
         return {"entries": len(entries), "closest": [{"entry": str(names[k]), "identity": float(best[k])} for k in top]}
 
-    def load(self, uid):
-        """(result, chain indices to leave out)."""
+    def load(self, uid, s):
+        """(result, chain indices of searcher `s` to leave out)."""
         path = self.state.result_path(uid, "targets")
         if path is None or not os.path.exists(path):
             raise BadRequest("the uploaded sequences have expired; upload them again")
         with open(path) as f:
             r = json.load(f)
-        s = self.state.get()
         if r["release"] != s.ix.release or "chains" not in r:
             raise BadRequest("the database was updated after these sequences were uploaded; upload them again")
         return r, np.array(r["chains"], np.int64)
