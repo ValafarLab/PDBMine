@@ -3,7 +3,7 @@ import math
 
 import gemmi
 
-from .conformers import emit, residue_flags
+from .conformers import emit, residue_flags, residue_key
 from .defs import CHI_ATOMS, PEPTIDE_BOND_MAX, SYMMETRIC_CHI
 
 RES_T1_FIELDS = [
@@ -63,7 +63,7 @@ def residue_rows(pdb_id, model_num, struct, label, chosen, info, comp_type, rows
         n = len(poly)
         for i in range(n):
             res = poly[i]
-            key = (chain.name, res.seqid.num, res.seqid.icode)
+            key = residue_key(res)
             ch_label = chosen.get(key, "")
             if not emit(key, label, ch_label, info):
                 continue

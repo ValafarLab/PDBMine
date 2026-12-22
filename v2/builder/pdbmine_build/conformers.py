@@ -22,8 +22,10 @@ altloc label. The pass for label L picks the variant carrying L.
 from collections import OrderedDict
 
 
-def _key(chain, res):
-    return (chain.name, res.seqid.num, res.seqid.icode)
+def residue_key(res):
+    """Residue position. Uses the subchain (label_asym_id), because a water can reuse the
+    author chain and number of a protein residue (8TLW: GLN A 559 and HOH A 559)."""
+    return (res.subchain, res.seqid.num, res.seqid.icode)
 
 
 def _groups(chain):
@@ -52,7 +54,7 @@ def altloc_info(model):
                         occ.setdefault(a.altloc, []).append(a.occ)
             if occ or len(grp) > 1:
                 mean = {lab: sum(v) / len(v) for lab, v in occ.items()}
-                info[_key(chain, chain[grp[0]])] = {
+                info[residue_key(chain[grp[0]])] = {
                     "labels": list(occ.keys()),
                     "occ": mean,
                     "n_variants": len(grp),
@@ -106,7 +108,7 @@ def make_conformer(template, model, label):
                         del res[i]
                 for a in res:
                     a.altloc = "\0"
-            chosen[_key(chain, res)] = target or ""
+            chosen[residue_key(res)] = target or ""
     _resolve_sequence_variants(s)
     return s, chosen
 

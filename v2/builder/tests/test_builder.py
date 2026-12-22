@@ -79,6 +79,14 @@ def test_microheterogeneity():
     assert set(df.aa[df.auth_seq_id == 22]) == {"P", "S"}
 
 
+def test_water_reusing_residue_number():
+    # 8TLW: GLN A 559 (alternates A/B) and water A 559 share author chain and number
+    rows = pd.DataFrame(tier1(f("8tlw"))[2])
+    r = rows[(rows.label_asym_id == "A") & (rows.label_seq == 433)]
+    assert list(r.altloc) == ["A", "B"]
+    assert list(r.is_first_conformer) == [True, False] and r.is_major_conformer.sum() == 1
+
+
 def test_no_protein():
     entry, chains, df = t1_df("1aw4")
     assert len(df) == 0 and chains == []
