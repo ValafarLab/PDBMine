@@ -139,7 +139,7 @@ async function apiPage() {
   main.replaceChildren(h("div", { class: "prose" }, h("h1", {}, "API"),
     h("h2", {}, "Endpoints"), h("table", { class: "plain" }, rows([
       ["GET /v2/api/info", "Release, counts and options"], ["GET /v2/api/organisms?q=", "Organism names and taxonomy IDs"], ["POST /v2/api/search", "Matches, chains and entries per window"],
-      ["POST /v2/api/matches", "The matches of one window, by page"], ["POST /v2/api/structure", "Secondary structure at every residue"], ["POST /v2/api/density", "Counts over any two angles, and secondary structure"], ["POST /v2/api/export", "All matches as CSV or Parquet"],
+      ["POST /v2/api/matches", "The matches of one window, by page"], ["POST /v2/api/structure", "Secondary structure at every residue"], ["POST /v2/api/density", "Counts over any two angles, and secondary structure"], ["POST /v2/api/export", "All matches as CSV, Parquet or the v1 layout"],
       ["POST /v2/api/targets", "Target sequences in, an ID that excludes similar chains out"], ["GET /v2/api/protein/{id}", "One entry, residue by residue"]].map(([a, b]) => [h("code", {}, a), b]))),
     h("p", {}, h("a", { href: "docs" }, "Interactive reference")),
     h("h2", {}, "Example"), code(`curl -s ${base}search \\\n  -H 'content-type: application/json' \\\n  -d '${JSON.stringify(EXAMPLE)}'`),

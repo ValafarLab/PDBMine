@@ -142,6 +142,32 @@ def _add(tar, name, data):
     tar.addfile(h, io.BytesIO(data))
 
 
+def frame_matches(s, view, m, w):
+    """One window's matches in v1's order: (chain tag names, tag number of each match, phi, psi)."""
+    m = m[np.lexsort((m.run, m.pos - s.a["run_start"][m.run]))]
+    tags, code = np.unique(view.run_v1chain[m.run], return_inverse=True)
+    return [view.tag(c) for c in tags], code.astype(np.int32), tenths(s.read("phi", m, w)), tenths(s.read("psi", m, w))
+
+
+def write_tar(path, frames):
+    """The download of v1. frames: (name, fragment, first residue, tag of each match, phi, psi), in tenths."""
+    residues = {}
+    with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, frag, first, tags, phi, psi in frames:
+            seen, summary = {}, []
+            for i in sorted(range(len(tags)), key=tags.__getitem__):
+                pdb, chain = tags[i].split("_", 1)
+                n = seen[tags[i]] = seen.get(tags[i], -1) + 1
+                row = [pdb, chain, f"{n:02d}", *frag]
+                summary.append(row + [_num(v) for xy in zip(phi[i], psi[i]) for v in xy])
+                for j, a in enumerate(frag):
+                    residues.setdefault(f"{first + j:03d}_{a}", []).append(row + [_num(phi[i][j]), _num(psi[i][j])])
+                _add(tar, f"fragment_data/{name}/{tags[i]}_{n:02d}.csv", _model_csv(frag, phi[i], psi[i]))
+            _add(tar, f"fragment_data/{name}_summary.csv", _csv(summary))
+        for key in sorted(residues):
+            _add(tar, f"residue_data/{key}.csv", _csv(residues[key]))
+
+
 class Queries:
     """v1 queries: run in the background, kept on disk in compact form, rendered on request."""
 
@@ -204,15 +230,7 @@ class Queries:
                                          "or the v2 API, which returns results in pages")
                     m = s.find(frag)
                     total += len(m)
-                    offset = m.pos - s.a["run_start"][m.run]
-                    order = np.lexsort((m.run, offset))
-                    m = m[order]
-                    vc = view.run_v1chain[m.run]
-                    tags, code = np.unique(vc, return_inverse=True)
-                    names[str(k)] = [view.tag(c) for c in tags]
-                    out[f"t{k}"] = code.astype(np.int32)
-                    out[f"phi{k}"] = tenths(s.read("phi", m, len(frag)))
-                    out[f"psi{k}"] = tenths(s.read("psi", m, len(frag)))
+                    names[str(k)], out[f"t{k}"], out[f"phi{k}"], out[f"psi{k}"] = frame_matches(s, view, m, len(frag))
                 p = self.state.result_path(uid, "npz")
                 with open(p + ".tmp", "wb") as f:
                     np.savez_compressed(f, meta=json.dumps({"frames": frames, "tags": names}), **out)
@@ -254,21 +272,7 @@ class Queries:
         if os.path.exists(path):
             return path
         tmp = f"{path}.{uuid.uuid4().hex}.tmp"
-        residues = {}
-        with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
-            for name, frag, first, tags, phi, psi in self._load(uid):
-                seen, summary = {}, []
-                for i in sorted(range(len(tags)), key=tags.__getitem__):
-                    pdb, chain = tags[i].split("_", 1)
-                    n = seen[tags[i]] = seen.get(tags[i], -1) + 1
-                    row = [pdb, chain, f"{n:02d}", *frag]
-                    summary.append(row + [_num(v) for xy in zip(phi[i], psi[i]) for v in xy])
-                    for j, a in enumerate(frag):
-                        residues.setdefault(f"{first + j:03d}_{a}", []).append(row + [_num(phi[i][j]), _num(psi[i][j])])
-                    _add(tar, f"fragment_data/{name}/{tags[i]}_{n:02d}.csv", _model_csv(frag, phi[i], psi[i]))
-                _add(tar, f"fragment_data/{name}_summary.csv", _csv(summary))
-            for key in sorted(residues):
-                _add(tar, f"residue_data/{key}.csv", _csv(residues[key]))
+        write_tar(tmp, self._load(uid))
         os.replace(tmp, path)
         return path
 

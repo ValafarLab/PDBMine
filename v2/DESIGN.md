@@ -426,7 +426,7 @@ Columns: Entry, Chain, Organism, Resolution, Position, φ, ψ, Structure. Rows h
 - Below 701px each match is a block: entry, chain and resolution, then organism, then position and structure, then φ and ψ.
 - 50 per page. Pager: `Previous`, "51–100 of 313", `Next`. The API cannot sort, so headers are plain text without arrows.
 - Heading: "TLTG, window 7". For fragments over 24 residues show the first 12, an ellipsis and the last 6; the full fragment is in the sequence above.
-- A select, "Window 7" or "All windows", then `CSV` and `Parquet`.
+- A select, "Window 7" or "All windows", then `CSV`, `Parquet` and `v1 format` (the tar of PDBMine 1). All three follow the filters and the selection.
 
 **Row marking.**
 

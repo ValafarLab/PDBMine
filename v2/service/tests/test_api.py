@@ -290,3 +290,34 @@ def test_points_and_structure(c):
     for i, r in enumerate(s):
         one = c.post("/v2/api/density", json={**q, "residue": i}).json()
         assert (r["ss"], r["ss_missing"]) == (one["ss"], one["ss_missing"])
+
+
+def test_export_in_v1_layout(c, setup):
+    def files(r):
+        assert r.status_code == 200, r.text
+        t = tarfile.open(fileobj=io.BytesIO(r.content))
+        return {m.name: t.extractfile(m).read() for m in t.getmembers()}
+    uid = v1_query(c, residueChain=RUBREDOXIN, codeLength=1, windowSize=7)
+    q = {"sequence": RUBREDOXIN, "window": 7, "format": "v1"}
+    r = c.post("/v2/api/export", json=q)
+    assert r.headers["content-disposition"].endswith('_w7_all-windows_v1.tar"')
+    assert files(r) == files(c.get(f"/v1/api/query/{uid}/tarball"))          # without filters, byte for byte v1's
+    uid = v1_query(c, residueChain="ala lys TYR", codeLength=3, windowSize=2)
+    assert files(c.post("/v2/api/export", json={"sequence": "ala lys TYR", "code_length": 3, "window": 2, "format": "v1"})) \
+        == files(c.get(f"/v1/api/query/{uid}/tarball"))
+    # filters, one window and a region give the same matches as the CSV
+    q["window"] = 3
+    region = {"residue": 3, "x_range": [-180, 0], "y_range": [100, 180]}
+    for extra in ({"filters": {"exclude_ids": ["1RWD"]}}, {"frame": 2}, {"region": region}, {"frame": 1, "region": region}):
+        rows = list(csv.DictReader(io.StringIO(c.post("/v2/api/export", json={**q, **extra, "format": "csv"}).text)))
+        want = sorted((int(x["window"]), x["entry"], x["chain"]) for x in rows if int(x["query_position"]) == int(x["window"]))
+        got = files(c.post("/v2/api/export", json={**q, **extra}))
+        have = [n.split("/")[1:] for n in got if n.startswith("fragment_data/") and n.count("/") == 2]
+        assert want, extra
+        assert sorted((int(d[:3]), *f.rsplit("_", 1)[0].split("_")) for d, f in have) == want
+    state = setup[1]
+    old, state.cfg.max_v1_matches = state.cfg.max_v1_matches, 3
+    r = c.post("/v2/api/export", json=q)
+    state.cfg.max_v1_matches = old
+    assert r.status_code == 400 and "too many for the v1 format" in r.json()["error"]
+    assert not [f for f in os.listdir(setup[2] / "results") if f.startswith("export_")]

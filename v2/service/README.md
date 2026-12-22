@@ -26,6 +26,7 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 | `PDBMINE_MAX_CONCURRENT` | 4 | heavy requests at once; others wait up to 20 s, then get 503 |
 | `PDBMINE_MAX_SCAN` | 30,000,000 | fragments one request may read |
 | `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export or v1 result |
+| `PDBMINE_MAX_V1_MATCHES` | 100,000 | matches in one export in the v1 layout, which has a file for each |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long v1 results and target lists are kept |
 
 The remaining limits are in `pdbmine_service/config.py`. There is no login or per-client rate limit: put it behind a
@@ -41,7 +42,7 @@ proxy that has one.
 | `POST /v2/api/matches` | the fragments themselves, paged, with every field per residue |
 | `POST /v2/api/structure` | secondary structure at every residue of the sequence, over all windows covering it |
 | `POST /v2/api/density` | 2D histogram of any two angles, and secondary structure counts. `fine_bins` adds a finer histogram, `points` the angle pairs themselves when there are at most that many |
-| `POST /v2/api/export` | all matches as CSV or Parquet |
+| `POST /v2/api/export` | all matches as CSV, Parquet, or `v1`: the tar of small files that PDBMine 1 returned, with the filters applied |
 | `POST /v2/api/targets` | upload target sequences (FASTA); returns an id that excludes similar chains |
 | `GET /v2/api/protein/{id}` | one entry; `?conformers=all&models=all&coordinates=true`; `?residues=false` lists its chains |
 

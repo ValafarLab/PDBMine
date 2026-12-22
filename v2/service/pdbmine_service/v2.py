@@ -15,6 +15,7 @@ from starlette.background import BackgroundTask
 from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
 from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
 from .targets import Targets
+from .v1 import frame_matches, view_of, write_tar
 
 NUMERIC = (*ANGLES, "acc", "bfactor", "occupancy")
 DECIMALS = {**{k: 2 for k in ANGLES}, "acc": 1, "bfactor": 2, "occupancy": 4}
@@ -86,7 +87,7 @@ class DensityQuery(Query):
 class ExportQuery(Query):
     frame: int | None = Field(None, ge=0, description="One window; left out, all of them")
     region: Region | None = Field(None, description="Leaves out the windows that do not contain its residue")
-    format: str = "csv"
+    format: str = Field("csv", description="csv, parquet, or v1: the tar of small files that PDBMine 1 returned")
 
 
 class TargetUpload(Strict):
@@ -268,7 +269,7 @@ def router(state):
                 "options": {"methods": sorted(m for m in s.ix.names["method"] if m), "conformers": list(CONFORMERS),
                             "models": ["all", "first"], "date_fields": ["release", "deposition"],
                             "identity_levels": list(CLUSTER_LEVELS), "angles": list(ANGLES),
-                            "export_formats": ["csv", "parquet"], "target_search": targets.available()},
+                            "export_formats": ["csv", "parquet", "v1"], "target_search": targets.available()},
                 "limits": {"sequence": cfg.max_sequence, "window": cfg.max_window,
                            "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
 
@@ -367,10 +368,10 @@ def router(state):
 
     @r.post("/export")
     def export(q: ExportQuery):
-        """All matches with every field, one row per residue."""
+        """All matches with every field, one row per residue; or phi and psi only, in the layout of PDBMine 1."""
         s, frames, flt = prepare(q)
-        if q.format not in ("csv", "parquet"):
-            raise BadRequest("format must be csv or parquet")
+        if q.format not in ("csv", "parquet", "v1"):
+            raise BadRequest("format must be csv, parquet or v1")
         use = range(len(frames)) if q.frame is None else [q.frame]
         if q.frame is not None:
             frame_of(frames, q.frame)
@@ -379,13 +380,30 @@ def router(state):
             if not use:
                 raise BadRequest(f"the sequence has {len(frames) + q.window - 1} residues, counted from 0")
         w, reader, rows = q.window, Reader(s), 0
-        fd, path = tempfile.mkstemp(prefix="export_", suffix="." + q.format, dir=cfg.results)
+        ext = "tar" if q.format == "v1" else q.format
+        fd, path = tempfile.mkstemp(prefix="export_", suffix="." + ext, dir=cfg.results)
+
+        def v1_frames():
+            """The same filters and region, but v1's one file per match."""
+            found = [(i, select(s, s.find(frames[i], flt), q.region, i, w)) for i in use]
+            n = sum(len(m) for _, m in found)
+            if n > cfg.max_v1_matches or n * w > cfg.max_v1_residues:
+                raise BadRequest(f"{n:,} matches are too many for the v1 format, which has a file for each; add filters, "
+                                 "export one window at a time, or use CSV")
+            for i, m in found:
+                names, tag, phi, psi = frame_matches(s, view_of(s), m, w)
+                yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])}", frames[i], i, [names[k] for k in tag],
+                       phi.tolist(), psi.tolist())
         os.close(fd)
         try:
             with state.slot():
                 check_size(s, [frames[i] for i in use])
                 writer = None
-                for i in use:
+                if q.format == "v1":
+                    text = "".join(q.sequence.split()).upper()
+                    spelled = [text[k:k + q.code_length] for k in range(0, len(text), q.code_length)]
+                    write_tar(path, v1_frames())
+                for i in use if q.format != "v1" else ():
                     m = select(s, s.find(frames[i], flt), q.region, i, w)
                     rows += len(m) * w
                     if rows > cfg.max_export_rows:
@@ -400,14 +418,15 @@ def router(state):
                             writer = pacsv.CSVWriter(path, t.schema) if q.format == "csv" else \
                                 pq.ParquetWriter(path, t.schema, compression="zstd")
                         writer.write_table(t)
-                writer.close()
+                if writer:
+                    writer.close()
         except BaseException:
             os.remove(path)
             raise
-        media = "text/csv" if q.format == "csv" else "application/vnd.apache.parquet"
+        media = {"csv": "text/csv", "parquet": "application/vnd.apache.parquet", "v1": "application/x-tar"}[q.format]
         part = (f"_{frames[q.frame][:20]}_window{q.frame + 1}" if q.frame is not None else "_all-windows") + \
-            ("_region" if q.region else "")
-        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{q.format}",
+            ("_region" if q.region else "") + ("_v1" if q.format == "v1" else "")
+        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{ext}",
                             background=BackgroundTask(os.remove, path))
 
     @r.post("/targets")

@@ -437,11 +437,11 @@ export async function searchPage(main, params, signal, go) {
       const b = e.currentTarget, text = b.textContent;
       b.disabled = true; b.textContent = "Exporting"; say("Exporting"); exportError.replaceChildren();
       try {
-        await download(await api("export", { ...res.body, format, ...(scope.value === "one" ? { frame: page.frame } : {}), ...(st.box ? { region: region() } : {}) }, signal), "pdbmine." + format);
+        await download(await api("export", { ...res.body, format, ...(scope.value === "one" ? { frame: page.frame } : {}), ...(st.box ? { region: region() } : {}) }, signal), "pdbmine." + (format === "v1" ? "tar" : format));
         say("Exported");
       } catch (x) { if (!stopped(x)) exportError.replaceChildren(problem(x.message)); }
       b.disabled = false; b.textContent = text;
-    } }, format === "csv" ? "CSV" : "Parquet");
+    } }, { csv: "CSV", parquet: "Parquet", v1: "v1 format" }[format]);
     const turn = o => { st.offset = o; loadMatches().then(() => { if (matchesBox.getBoundingClientRect().top < 0) matchesBox.scrollIntoView(); }); };
     const names = [`φ at ${page.frame + at + 1}`, `ψ at ${page.frame + at + 1}`], ens = page.matches.some(m => m.model !== 1);
     const cols = ["Entry", "Chain", ens ? "Model" : null, res.q.conformers !== "first" ? "Conformation" : null, "Organism", "Resolution", "Position", ...names, "Structure"].filter(Boolean);
@@ -460,7 +460,7 @@ export async function searchPage(main, params, signal, go) {
     const body = h("tbody", {}, page.matches.map((m, k) => h("tr", { tabindex: k ? "-1" : "0", "data-row": k }, cols.map(c => cell(m, c)))));
     rowKeys(body, k => [page.matches[k].residues[st.x][at], page.matches[k].residues[st.y][at]]);
     replace(matchesBox, h("div", { class: "bar" }, h("h2", { id: "mh" }, `${short}, window ${page.frame + 1}`),
-      page.total ? [pager(page.offset, PAGE, page.total, turn), h("span", { class: "tools" }, res.F > 1 ? scope : null, save1("csv"), save1("parquet"))] : null), exportError,
+      page.total ? [pager(page.offset, PAGE, page.total, turn), h("span", { class: "tools" }, res.F > 1 ? scope : null, save1("csv"), save1("parquet"), save1("v1"))] : null), exportError,
       page.total ? h("table", { class: "rows" }, h("caption", { class: "sr" }, `Matches for ${short}`), h("thead", {}, h("tr", {}, cols.map(c => h("th", { scope: "col" }, c)))), body) :
         h("p", { class: "pad" }, st.box ? "No matches in the selection." : `No matches for ${short} with these filters.`));
   }
