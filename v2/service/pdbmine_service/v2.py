@@ -248,6 +248,17 @@ def router(state):
                 "limits": {"sequence": cfg.max_sequence, "window": cfg.max_window,
                            "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
 
+    @r.get("/organisms")
+    def organisms(q: str = "", taxonomy_id: str = "", limit: int = 20):
+        """Look up organisms by part of their name, or by taxonomy id; most chains first."""
+        text, ids = q.strip().lower()[:100], {x.strip() for x in taxonomy_id.split(",") if x.strip()}
+        hit = [o for o in state.get().organisms if (o[0] in ids if ids else text in o[2] or text == o[0])]
+        if text and not ids:        # its common or usual name starts with the text; then any other hit
+            hit.sort(key=lambda o: not (o[1].lower().startswith(text) or o[0] == text or
+                                        any(x.startswith(text) for x in o[2].split("\n", 1)[0].split(", "))))
+        return {"organisms": [{"taxonomy_id": t, "name": n, "chains": c} for t, n, _, c in
+                              hit[:max(1, min(limit, 100))]]}
+
     @r.post("/search")
     def search(q: Query):
         """How often each window of the sequence occurs."""
@@ -366,8 +377,9 @@ def router(state):
 
     @r.get("/protein/{pdb_id}")
     def protein(pdb_id: str, chain: str | None = None, conformers: str = "first", models: str = "first",
-                coordinates: bool = False):
-        """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position."""
+                coordinates: bool = False, residues: bool = True):
+        """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position.
+        `residues=false` lists the chains only."""
         s = state.get()
         a, rd = s.a, Reader(s)
         e = s.ix.entry_lookup.get(pdb_id.upper())
@@ -381,6 +393,10 @@ def router(state):
             if chain is not None and chain not in (a["chain_auth"][c].decode(), a["chain_label"][c].decode()):
                 continue
             runs = s.ix.run_order[s.ix.chain_runs[c]:s.ix.chain_runs[c + 1]]
+            if not residues:
+                out.append({**rd.chain(c), "models": len(runs),
+                            "length": int(a["run_len"][runs[0]]) if len(runs) else 0})
+                continue
             for run in runs[:1] if models == "first" else runs:
                 start, n = int(a["run_start"][run]), int(a["run_len"][run])
                 size += n

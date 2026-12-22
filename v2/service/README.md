@@ -1,7 +1,7 @@
 # PDBMine v2 query service
 
-Serves a v2 release over HTTP: v1's API unchanged for existing scripts, and a v2 API with every field and
-filter. Python, one process, no database server. The interactive reference is at `/docs`.
+Serves a v2 release over HTTP: the website at `/`, v1's API unchanged for existing scripts, and a v2 API with every
+field and filter. Python, one process, no database server. The interactive reference is at `/docs`.
 
 ## Running
 
@@ -36,12 +36,13 @@ proxy that has one.
 | | |
 |---|---|
 | `GET /v2/api/info` | release, counts, available filters |
+| `GET /v2/api/organisms?q=` | organisms by name, common name or taxonomy id |
 | `POST /v2/api/search` | matches, chains and entries per window |
 | `POST /v2/api/matches` | the fragments themselves, paged, with every field per residue |
 | `POST /v2/api/density` | 2D histogram of any two angles, and secondary structure counts |
 | `POST /v2/api/export` | all matches as CSV or Parquet |
 | `POST /v2/api/targets` | upload target sequences (FASTA); returns an id that excludes similar chains |
-| `GET /v2/api/protein/{id}` | one entry; `?conformers=all&models=all&coordinates=true` |
+| `GET /v2/api/protein/{id}` | one entry; `?conformers=all&models=all&coordinates=true`; `?residues=false` lists its chains |
 
 ```bash
 curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
@@ -55,6 +56,18 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `exclude_targets` takes the id from `/targets`: chains matching a target by MMseqs2 at the given identity and
   coverage are dropped. Uploaded sequences are not stored, only the list of chains they matched.
 - A window never spans residues missing from the structure.
+
+## Website
+
+Plain HTML, CSS and JavaScript in `pdbmine_service/web`, with no build step and nothing loaded from other sites. The look
+is specified in `../DESIGN.md`. All its links are relative, so it works under a prefix; the proxy must redirect the
+prefix without a slash:
+
+```apache
+RedirectMatch ^/PDBMine$ /PDBMine/
+ProxyPass        /PDBMine/ http://127.0.0.1:8077/
+ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/
+```
 
 ## v1 API
 

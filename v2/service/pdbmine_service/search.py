@@ -2,6 +2,7 @@
 import datetime as dt
 from collections import OrderedDict
 from dataclasses import dataclass, field, fields
+from functools import cached_property
 from threading import Lock
 
 import numpy as np
@@ -23,6 +24,13 @@ MAX_ASA = {  # Tien et al. 2013, theoretical; the same table the builder uses
 ASA_BY_CODE = np.full(LETTER0 + 26, np.nan)
 for _aa, _v in MAX_ASA.items():
     ASA_BY_CODE[ord(_aa) - ord("A") + LETTER0] = _v
+
+COMMON_NAMES = {
+    "9606": "human", "10090": "mouse", "10116": "rat", "9913": "cow, bovine", "9823": "pig", "9986": "rabbit",
+    "9940": "sheep", "9796": "horse", "9031": "chicken", "7955": "zebrafish", "8355": "frog", "7227": "fruit fly",
+    "3702": "thale cress", "562": "e. coli", "83333": "e. coli k-12", "1423": "b. subtilis",
+    "4932": "yeast, baker's yeast", "559292": "yeast s288c",
+}
 
 ANGLES = ("phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4")
 CONFORMERS = ("first", "major", "all")
@@ -262,13 +270,28 @@ class Searcher:
         for values, name in ((flt.taxonomy_ids, "taxonomy_id"), (flt.uniprot, "uniprot")):
             if values:
                 want = {str(v).upper() for v in values}
-                codes = [i for i, v in enumerate(ix.names[name]) if v and v.upper() in want]
+                # A fusion chain lists several, comma separated
+                codes = [i for i, v in enumerate(ix.names[name]) if v and not want.isdisjoint(v.upper().split(","))]
                 mask &= np.isin(a["chain_" + name], codes)
         with self._lock:
             self._chain_masks[key] = mask
             while len(self._chain_masks) > 32:
                 self._chain_masks.popitem(last=False)
         return mask
+
+    @cached_property
+    def organisms(self):
+        """(taxonomy id, usual name, all its names in lower case, one per line, chains), most chains first."""
+        a, n = self.a, self.ix.names
+        pair = a["chain_taxonomy_id"].astype(np.int64) * len(n["organism"]) + a["chain_organism"]
+        names = {}
+        for p, k in zip(*(x.tolist() for x in np.unique(pair, return_counts=True))):
+            tax, name = n["taxonomy_id"][p // len(n["organism"])], n["organism"][p % len(n["organism"])]
+            if tax and "," not in tax and name:
+                names.setdefault(tax, []).append((k, name))
+        out = [(t, max(v)[1], "\n".join([COMMON_NAMES.get(t, "")] + [x.lower() for _, x in v]), sum(k for k, _ in v))
+               for t, v in names.items()]
+        return sorted(out, key=lambda x: (-x[3], x[1]))
 
     def clusters(self, level):
         if level not in CLUSTER_LEVELS:

@@ -218,3 +218,27 @@ def test_new_release_is_picked_up(setup, release):
         time.sleep(0.05)
     assert c.get("/healthz").json()["release"] == "test2"
     assert c.post("/v2/api/search", json={"sequence": "TLTG", "window": 4}).json()["frames"][0]["matches"] >= 10
+
+
+def test_organisms(c):
+    r = c.get("/v2/api/organisms", params={"q": "homo sap"}).json()["organisms"]
+    assert r[0] == {"taxonomy_id": "9606", "name": "Homo sapiens", "chains": r[0]["chains"]}
+    assert c.get("/v2/api/organisms", params={"q": "Human"}).json()["organisms"][0]["taxonomy_id"] == "9606"
+    assert [o["taxonomy_id"] for o in c.get("/v2/api/organisms", params={"taxonomy_id": "9606"}).json()["organisms"]] == ["9606"]
+    assert c.get("/v2/api/organisms", params={"q": "no such thing"}).json() == {"organisms": []}
+
+
+def test_chain_list(c):
+    r = c.get("/v2/api/protein/1D3Z", params={"residues": False}).json()
+    assert [(x["label_chain"], x["models"]) for x in r["chains"]] == [("A", 10)] and "residues" not in r["chains"][0]
+
+
+def test_pages_and_headers(c):
+    r = c.get("/")
+    assert r.status_code == 200 and "PDBMine" in r.text and "script-src 'self';" in r.headers["content-security-policy"]
+    refs = [x.split('"')[1] for x in r.text.replace("src=", "href=").split("href=")[1:]]
+    for ref in [x for x in refs if x.startswith("web/")] + ["docs", "openapi.json", "web/ui.js", "web/fonts/libre-franklin.woff2"]:
+        assert c.get("/" + ref).status_code == 200, ref
+    assert "cdn." not in c.get("/docs").text
+    assert c.get("/web/../app.py").status_code == 404 and c.get("/web/%2e%2e/app.py").status_code == 404
+    assert c.get("/v2/api/info").headers["x-content-type-options"] == "nosniff"
