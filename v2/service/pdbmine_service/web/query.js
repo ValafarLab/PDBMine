@@ -50,6 +50,8 @@ function read(p) {
   return q;
 }
 
+export const isPdbId = text => /^[0-9][A-Za-z0-9]{3}$/.test(text.trim());
+
 export function toBody(q, allMethods) {
   const f = { date_field: q.date_field, conformers: q.conformers, models: q.models, exclude_modified: q.exclude_modified, methods: methodsWith(allMethods, q.methods),
     uniprot: q.uniprot, include_ids: q.include_ids, exclude_ids: q.exclude_ids, taxonomy_ids: q.organisms.map(o => o.id) };
@@ -85,32 +87,34 @@ const methodsWith = (all, chosen) => chosen.length ? all.filter(m => m.split(";"
 const and = (l, w = "or") => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + ` ${w} ` + l.at(-1);
 const some = (l, unit, units, full, w) => full || l.length <= 2 ? and(l, w) : plural(l.length, unit, units);
 
-// [text] or [text, editor, field name]. `full` writes every list out, for copying.
-export function sentence(q, allMethods, { full = false, window = true } = {}) {
+export const isSet = (q, k) => JSON.stringify(q[k]) !== JSON.stringify(DEFAULTS[k]);
+
+// [text] or [text, editor, field name, query keys behind it]. `full` writes every list out, for copying.
+export function sentence(q, allMethods, { full = false } = {}) {
   const parts = [], add = (...x) => parts.push(...x);
   const methods = methodParts(allMethods).filter(m => q.methods.includes(m)).map(methodName);
-  if (window) add(["Windows of "], [plural(q.w, "residue"), "window", "Window"], [", in entries "]);
+  if (full) add([`Windows of ${plural(q.w, "residue")}, in entries `]);
   else add(["Entries "]);
-  if (q.before) add([`${q.date_field === "release" ? "released" : "deposited"} before `], [q.before, "date", "Date"]);
+  if (q.before) add([`${q.date_field === "release" ? "released" : "deposited"} before `], [q.before, "date", "Date", ["before", "date_field"]]);
   else add(["released "], ["on any date", "date", "Date"]);
-  add([", by "], [methods.length ? some(methods, "method", "methods", full) : "any method", "method", "Method"], [", "]);
-  if (q.max_resolution != null) add(["resolution up to "], [`${q.max_resolution} \u00c5`, "resolution", "Resolution"]);
+  add([", by "], [methods.length ? some(methods, "method", "methods", full) : "any method", "method", "Method", ["methods"]], [", "]);
+  if (q.max_resolution != null) add(["resolution up to "], [`${q.max_resolution} \u00c5`, "resolution", "Resolution", ["max_resolution"]]);
   else add(["any resolution", "resolution", "Resolution"]);
-  add([", from "], [q.organisms.length ? some(q.organisms.map(o => o.name), "organism", "organisms", full) : "any organism", "organism", "Organism"], [", "]);
-  if (q.nonredundant) add(["one chain per "], [`${q.nonredundant}%`, "cluster", "Redundancy"], [" cluster, "]);
+  add([", from "], [q.organisms.length ? some(q.organisms.map(o => o.name), "organism", "organisms", full) : "any organism", "organism", "Organism", ["organisms"]], [", "]);
+  if (q.nonredundant) add(["one chain per "], [`${q.nonredundant}% cluster`, "cluster", "Redundancy", ["nonredundant"]], [", "]);
   else add(["every chain", "cluster", "Redundancy"], [", "]);
-  add([q.conformers, "conformers", "Conformation"], [q.conformers === "all" ? " conformations, " : " conformation, "]);
-  if (q.max_r_free != null) add(["R-free up to "], [`${q.max_r_free}`, "rfree", "R-free"], [", "]);
-  if (q.include_ids.length) add(["only "], [some(q.include_ids, "entry", "entries", full, "and"), "entries", "Entries"], [", "]);
-  if (q.exclude_ids.length) add([some(q.exclude_ids, "entry", "entries", full, "and"), "entries", "Entries"], [" excluded, "]);
-  if (q.uniprot.length) add(["UniProt "], [some(q.uniprot, "accession", "accessions", full), "uniprot", "UniProt"], [", "]);
-  if (q.max_bfactor != null) add(["B-factor up to "], [`${q.max_bfactor}`, "quality", "Residue quality"], [", "]);
-  if (q.min_occupancy != null) add(["occupancy from "], [`${q.min_occupancy}`, "quality", "Residue quality"], [", "]);
-  if (q.models === "first") add(["first model", "models", "Models"], [" only, "]);
-  if (q.exclude_modified) add(["modified residues excluded", "quality", "Residue quality"], [", "]);
+  add([q.conformers === "all" ? "all conformations" : `${q.conformers} conformation`, "conformers", "Conformation", ["conformers"]], [", "]);
+  if (q.max_r_free != null) add(["R-free up to "], [`${q.max_r_free}`, "rfree", "R-free", ["max_r_free"]], [", "]);
+  if (q.include_ids.length) add(["only "], [some(q.include_ids, "entry", "entries", full, "and"), "entries", "Entries", ["include_ids"]], [", "]);
+  if (q.exclude_ids.length) add([`${some(q.exclude_ids, "entry", "entries", full, "and")} excluded`, "entries", "Excluded entries", ["exclude_ids"]], [", "]);
+  if (q.uniprot.length) add(["UniProt "], [some(q.uniprot, "accession", "accessions", full), "uniprot", "UniProt", ["uniprot"]], [", "]);
+  if (q.max_bfactor != null) add(["B-factor up to "], [`${q.max_bfactor}`, "quality", "B-factor", ["max_bfactor"]], [", "]);
+  if (q.min_occupancy != null) add(["occupancy from "], [`${q.min_occupancy}`, "quality", "Occupancy", ["min_occupancy"]], [", "]);
+  if (q.models === "first") add(["first model only", "models", "Models", ["models"]], [", "]);
+  if (q.exclude_modified) add(["modified residues excluded", "quality", "Modified residues", ["exclude_modified"]], [", "]);
   const t = q.targets;
-  add([!t ? "no targets excluded" : t.targets ? `${plural(t.targets.length, "target")} excluded at ${t.identity}%` : "targets excluded", "targets", "Targets"]);
-  if (q.exclude_identity != null && (t || q.exclude_ids.length)) add([" with their "], [`${q.exclude_identity}%`, "entries", "Entries"], [" clusters"]);
+  add([!t ? "no targets excluded" : t.targets ? `${plural(t.targets.length, "target")} excluded at ${t.identity}%` : "targets excluded", "targets", "Targets", ["targets"]]);
+  if (q.exclude_identity != null && (t || q.exclude_ids.length)) add([" with their "], [`${q.exclude_identity}% clusters`, "entries", "Excluded clusters", ["exclude_identity"]]);
   add(["."]);
   return parts;
 }

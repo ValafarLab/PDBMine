@@ -82,9 +82,9 @@ export function structureBar(ss, missing = 0) {
   if (!total) return h("p", { class: "muted" }, "No secondary structure");
   const share = n.map(x => 100 * x / total);
   return h("div", {},
-    h("div", { class: "ssbar", "aria-hidden": "true" }, GROUPS.map(([k], i) => h("i", { class: k, style: { width: share[i] + "%" } }))),
+    h("div", { class: "ssbar", "aria-hidden": "true" }, GROUPS.map(([k], i) => h("i", { class: "bar-" + k, style: { width: share[i] + "%" } }))),
     h("div", { class: "key" }, GROUPS.map(([k, label], i) =>
-      h("span", { class: k }, `${label} ${share[i] > 0 && share[i] < 1 ? "<1" : Math.round(share[i])}%`))),
+      h("span", {}, h("i", { class: "ss " + k }), `${label} ${share[i] > 0 && share[i] < 1 ? "<1" : Math.round(share[i])}%`))),
     h("table", { class: "counts" }, h("caption", { class: "sr" }, "Secondary structure"), h("tbody", {},
       Object.entries(ss).sort((a, b) => b[1] - a[1]).map(([c, k]) =>
         h("tr", {}, h("td", { class: "mono" }, c), h("td", {}, SS[c] || c), h("td", { class: "mono right" }, num(k)))),

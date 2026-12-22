@@ -1,14 +1,12 @@
 // Routing and the pages.
-import { ANGLES, SS, api, copyText, deg, download, getJson, groupOf, h, info, methodName, minus, num, organism, pager, plural, problem, replace,
-  residueName, save, say, structureBar } from "./ui.js";
-import { cleanSequence, copy, fromParams, toBody, toParams } from "./query.js";
-import { filterSentence, openEditor } from "./filters.js";
+import { ANGLES, SS, copyText, deg, getJson, groupOf, h, info, methodName, minus, num, organism, pager, plural, problem, replace,
+  residueName, save, structureBar } from "./ui.js";
+import { searchPage } from "./search.js";
 import { anglePlot } from "./plot.js";
 
 const main = document.getElementById("main");
-const PAGE = 50, ROWS = 100;
+const ROWS = 100;
 let leave = new AbortController();          // aborted when the page changes
-let last = null;                            // the latest query, to fill the form again
 
 const stopped = e => e.name === "AbortError";
 const title = t => { document.title = t ? `${t}, PDBMine` : "PDBMine"; };
@@ -19,349 +17,33 @@ async function route() {
   leave = new AbortController();
   document.querySelectorAll("dialog").forEach(d => d.close());
   const [path, search] = (location.hash.slice(1) || "/").split("?"), params = new URLSearchParams(search);
-  const [, page, id] = path.split("/");
-  const known = { results: "search", protein: "protein", api: "api", about: "about" };
-  document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === (known[page] || "search") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  const [, page, raw] = path.split("/");
+  document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === (page && page !== "results" ? page : "search") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   try {
-    await ({ results, protein, api: apiPage, about }[page] || form)(params, id ? decodeURIComponent(id) : "", leave.signal);
+    let id = "";
+    try { id = decodeURIComponent(raw || ""); } catch { /* not an address of ours */ }
+    if (page === "protein" && id) await protein(params, id, leave.signal);
+    else if (page === "api") await apiPage();
+    else if (page === "about") await about();
+    else await searchPage(main, params, leave.signal, go);
   } catch (e) {
     if (!stopped(e)) main.replaceChildren(problem(e.message, route));
   }
 }
 
-// What the address leaves out: organism names and target results
-async function complete(q, signal) {
-  const ids = q.organisms.filter(o => o.unnamed).map(o => o.id);
-  if (ids.length) {
-    const r = await getJson("organisms?" + new URLSearchParams({ taxonomy_id: ids.join(","), limit: 100 }), undefined, signal);
-    for (const o of r.organisms) Object.assign(q.organisms.find(x => x.id === o.taxonomy_id), { name: organism(o.name), unnamed: false });
-  }
-  if (q.targets && !q.targets.targets) {
-    try { q.targets = await getJson("targets/" + encodeURIComponent(q.targets.id), undefined, signal); }
-    catch (e) { if (stopped(e)) throw e; if (e.status !== 404 && e.status !== 400) throw e; e.targets = true; throw e; }
-  }
-  return q;
-}
-
-// ------------------------------------------------------------- the form ---
-async function form(params, _, signal) {
-  title("");
-  const i = await info();
-  let q = params.get("seq") ? fromParams(params) : last ? copy(last) : fromParams(params);
-  try { await complete(q, signal); } catch (e) { if (!e.targets) throw e; q.targets = null; }
-  if (signal.aborted) return;
-  const sentenceBox = h("div", {});
-  const seq = h("textarea", { id: "seq", rows: 5, class: "mono", spellcheck: "false", autocapitalize: "off", autocorrect: "off", autocomplete: "off", value: q.seq });
-  const w = h("input", { id: "w", type: "number", inputmode: "numeric", min: 1, max: i.limits.window, step: 1, value: q.w });
-  const seqError = h("p", { id: "seq-error", class: "error" }), wError = h("p", { id: "w-error", class: "error" });
-  const flag = (input, box, message) => {
-    box.textContent = message || "";
-    if (message) { input.setAttribute("aria-invalid", "true"); input.setAttribute("aria-describedby", box.id); }
-    else { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); }
-    return !!message;
-  };
-  const show = () => replace(sentenceBox, filterSentence(q, i, n => {
-    const window = w.value;
-    q = n;
-    if (String(n.w) !== window && n.w !== oldW) w.value = n.w;
-    oldW = n.w;
-    show();
-  }, { window: false }));
-  let oldW = q.w;
-  show();
-  main.replaceChildren(h("h1", { class: "sr" }, "Search"),
-    h("form", { class: "search", novalidate: true, onsubmit: e => {
-      e.preventDefault();
-      const r = cleanSequence(seq.value), size = w.valueAsNumber, max = i.limits.sequence;
-      const message = r.error || (r.seq.length > max ? `${plural(r.seq.length, "residue")}; the limit is ${num(max)}.` : r.seq.length < size ? "The window is longer than the sequence." : "");
-      const a = flag(seq, seqError, message);
-      const b = flag(w, wError, Number.isInteger(size) && size >= 1 && size <= i.limits.window ? "" : `Enter a whole number from 1 to ${i.limits.window}.`);
-      if (a) return seq.focus();
-      if (b) return w.focus();
-      go("#/results?" + toParams({ ...q, seq: r.seq, w: size }));
-    } },
-      h("div", { class: "field" }, h("label", { for: "seq" }, "Sequence"), seq, seqError),
-      h("div", { class: "field short" }, h("label", { for: "w" }, "Window, residues"), w, wError),
-      sentenceBox,
-      h("div", { class: "tools" }, h("button", { class: "btn main" }, "Search"),
-        h("button", { type: "button", class: "btn tall", onclick: () => { seq.value = "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"; w.value = 5; flag(seq, seqError); flag(w, wError); } }, "Example"))));
-}
-
-// ------------------------------------------------------------- results ---
-async function results(params, _, signal) {
-  const i = await info(), q = fromParams(params), seqOk = cleanSequence(q.seq);
-  if (seqOk.error) return go("#/");
-  q.seq = seqOk.seq;
-  const head = h("h1", { class: "sr", tabindex: "-1" }, "Results"), top = h("div", {}), rest = h("div", { class: "results", "aria-busy": "true" }, h("p", { class: "pad" }, "Searching"));
-  const rerun = n => go("#/results?" + toParams(n));
-  title("Results");
-  main.replaceChildren(head, top, rest);
-  head.focus({ preventScroll: true });
-  scrollTo(0, 0);
-  say("Searching");
-  const fail = (e, retry) => {
-    rest.removeAttribute("aria-busy");
-    const box = problem(e.message, retry);
-    if (/longer window/.test(e.message)) box.lastChild.replaceWith(h("button", { class: "btn", onclick: ev => openEditor(["window"], q, rerun, ev.currentTarget) }, "Change window"));
-    if (e.targets || /target/i.test(e.message)) box.lastChild.replaceWith(h("button", { class: "btn", onclick: ev => openEditor(["targets"], { ...q, targets: null }, rerun, ev.currentTarget) }, "Upload again"));
-    rest.replaceChildren(box);
-  };
-  top.replaceChildren(filterSentence(q, i, rerun));
-  try { await complete(q, signal); } catch (e) { if (stopped(e)) return; return fail(e, route); }
-  last = copy(q);
-  top.replaceChildren(filterSentence(q, i, rerun));
-  const body = toBody(q, i.options.methods);
-  let frames;
-  try { frames = (await getJson("search", body, signal)).frames; } catch (e) { if (stopped(e)) return; return fail(e, route); }
-
-  const N = q.seq.length, W = q.w, F = frames.length, most = Math.max(...frames.map(f => f.matches));
-  const covering = r => { const o = []; for (let f = Math.max(0, r - W + 1); f <= Math.min(r, F - 1); f++) o.push(f); return o; };
-  const whole = (k, max) => { const v = parseInt(params.get(k), 10); return v >= 1 && v <= max ? v - 1 : null; };
-  const angle = (k, d) => i.options.angles.includes(params.get(k)) ? params.get(k) : d;
-  const first = Math.max(0, frames.findIndex(f => f.matches));
-  const st = { r: whole("r", N), f: whole("window", F), all: !params.has("only"), x: angle("x", "phi"), y: angle("y", "psi"), offset: 0 };
-  if (st.r == null) st.r = (st.f ?? first) + Math.floor((W - 1) / 2);
-  if (st.f == null || !covering(st.r).includes(st.f)) st.f = covering(st.r).includes(first) ? first : covering(st.r)[0];
-  const remember = () => {
-    const p = toParams(q);
-    p.set("r", st.r + 1); p.set("window", st.f + 1);
-    if (!st.all) p.set("only", 1);
-    if (st.x !== "phi") p.set("x", st.x);
-    if (st.y !== "psi") p.set("y", st.y);
-    history.replaceState(null, "", "#/results?" + p);
-  };
-
-  const strip = sequence(q.seq, frames, most, W, r => pick(r));
-  const seqHead = h("div", { class: "sequence" }, strip.el);
-  rest.removeAttribute("aria-busy");
-  const total = frames.reduce((t, f) => t + f.matches, 0);
-  say(most ? `${plural(total, "match", "matches")} in ${plural(F, "window")}` : "No matches in any window.");
-  if (!most) {
-    strip.select(-1, -1);
-    return rest.replaceChildren(seqHead, h("p", { class: "pad rule" }, "No matches in any window."));
-  }
-
-  const plot = anglePlot(), details = h("div", { class: "details" }), figureError = h("div", {}), matchesBox = h("section", { class: "matches", "aria-labelledby": "mh" });
-  const axis = k => h("label", {}, k, h("select", { onchange: e => { st[k] = e.target.value; remember(); loadFigure(); } },
-    i.options.angles.map(a => h("option", { value: a, selected: a === st[k] }, ANGLES[a]))));
-  const png = h("button", { class: "btn", onclick: async () => save(await plot.png(`${residueName(q.seq[st.r], st.r)}, ${st.all ? "all windows" : "window " + (st.f + 1)}`),
-    `pdbmine_${q.seq[st.r]}${st.r + 1}_${st.x}_${st.y}.png`) }, "PNG");
-  rest.replaceChildren(seqHead,
-    h("section", { class: "figure" }, h("div", {}, plot.el, h("div", { class: "axes" }, axis("x"), axis("y"), png), figureError), details), matchesBox);
-
-  function pick(r) {
-    st.r = r;
-    const c = covering(r);
-    if (!c.includes(st.f)) { st.f = c.find(f => frames[f].matches) ?? c[0]; st.all = true; st.offset = 0; loadMatches(); }
-    else if (narrow) drawMatches();
-    changed();
-  }
-  function pickWindow(f) {
-    if (f == null) st.all = true;
-    else { st.all = false; if (f !== st.f) { st.f = f; st.offset = 0; loadMatches(); } }
-    changed();
-  }
-  function changed() {
-    strip.select(st.r, st.f);
-    title(residueName(q.seq[st.r], st.r));
-    remember();
-    drawDetails(null);
-    loadFigure();
-  }
-
-  const cache = new Map();
-  let figureCtl = new AbortController(), figureNow = null;
-  signal.addEventListener("abort", () => { figureCtl.abort(); matchCtl.abort(); });
-  async function loadFigure() {
-    figureCtl.abort();
-    figureCtl = new AbortController();
-    const mine = figureCtl.signal, key = [st.r, st.all ? "all" : st.f, st.x, st.y].join();
-    const wait = setTimeout(() => plot.clear("Loading"), 300);
-    try {
-      let d = cache.get(key);
-      if (!d) {
-        d = await getJson("density", { ...body, residue: st.r, ...(st.all ? {} : { frame: st.f }), x: st.x, y: st.y }, mine);
-        cache.set(key, d);
-        if (cache.size > 200) cache.delete(cache.keys().next().value);
-      }
-      if (mine.aborted) return;
-      figureError.replaceChildren();
-      figureNow = d;
-      const names = [ANGLES[st.x], ANGLES[st.y]], who = residueName(q.seq[st.r], st.r);
-      plot.setCounts(d.counts, names, `${names[0]} and ${names[1]} of ${who}, ${plural(d.with_angles, "match", "matches")}`);
-      if (d.matches && !d.with_angles) plot.clear("No values for these angles");
-      png.disabled = !d.with_angles;
-      drawDetails(d);
-    } catch (e) {
-      if (stopped(e)) return;
-      plot.clear();
-      figureError.replaceChildren(problem(e.message, loadFigure));
-    } finally { clearTimeout(wait); }
-  }
-  function drawDetails(d) {
-    const c = covering(st.r), f = frames[st.f];
-    const count = (n, one, many) => h("div", {}, h("b", { class: "mono" }, num(n)), n === 1 ? one : many);
-    const n = d ? d.matches : st.all ? c.reduce((t, k) => t + frames[k].matches, 0) : f.matches;
-    const windows = W <= 12 ? c.map(k => h("button", { class: "toggle", "aria-pressed": String(!st.all && k === st.f), "data-key": "w" + k, onclick: () => pickWindow(k) }, `${k + 1} `, h("span", { class: "mono" }, frames[k].sequence))) :
-      h("select", { "aria-label": "Window", "data-key": "wsel", onchange: e => pickWindow(e.target.value === "" ? null : +e.target.value) }, h("option", { value: "", selected: st.all }, "Window"),
-        c.map(k => h("option", { value: k, selected: !st.all && k === st.f }, `${k + 1}  ${frames[k].sequence.slice(0, 12)}…`)));
-    const step = (to, label, arrow) => h("button", { class: "btn step", disabled: to < 0 || to >= N, "aria-label": label, "data-key": label, onclick: () => { pick(to); strip.reveal(); } }, arrow);
-    replace(details,
-      h("div", { class: "residue" }, step(st.r - 1, "Previous residue", "←"), h("h2", { class: "big" }, residueName(q.seq[st.r], st.r)), step(st.r + 1, "Next residue", "→")),
-      h("div", { class: "windows", role: "group", "aria-label": "Windows" }, h("button", { class: "toggle", "aria-pressed": String(st.all), "data-key": "wall", onclick: () => pickWindow(null) }, "All windows"), windows),
-      h("div", { class: "tallies" }, count(n, "match", "matches"), st.all ? null : [count(f.chains, "chain", "chains"), count(f.entries, "entry", "entries")],
-        d && d.with_angles < d.matches ? count(d.with_angles, "with both angles", "with both angles") : null),
-      d ? d.matches ? structureBar(d.ss, d.ss_missing) : null : figureNow ? structureBar(figureNow.ss, figureNow.ss_missing) : null);
-  }
-
-  let matchCtl = new AbortController(), page = null;
-  const wide = matchMedia("(min-width: 1160px)");
-  let narrow = W > 7 || !wide.matches;
-  wide.addEventListener("change", () => { narrow = W > 7 || !wide.matches; if (page) drawMatches(); }, { signal });
-  async function loadMatches() {
-    matchCtl.abort();
-    matchCtl = new AbortController();
-    const mine = matchCtl.signal;
-    matchesBox.setAttribute("aria-busy", "true");
-    try {
-      const r = await getJson("matches", { ...body, frame: st.f, offset: st.offset, limit: PAGE }, mine);
-      if (mine.aborted) return;
-      page = r;
-      drawMatches();
-    } catch (e) {
-      if (stopped(e)) return;
-      page = null;
-      matchesBox.replaceChildren(problem(e.message, loadMatches));
-    }
-    matchesBox.removeAttribute("aria-busy");
-  }
-  function drawMatches() {
-    const frag = page.sequence, short = frag.length > 24 ? `${frag.slice(0, 12)}…${frag.slice(-6)}` : frag, at = Math.max(0, Math.min(W - 1, st.r - page.frame));
-    const scope = h("select", { "aria-label": "Export", "data-key": "scope" }, h("option", { value: "one" }, `Window ${page.frame + 1}`), h("option", { value: "all" }, "All windows"));
-    const exportError = h("div", {});
-    const save1 = format => h("button", { class: "btn", "data-key": format, onclick: async e => {
-      const b = e.currentTarget, label = b.textContent;
-      b.disabled = true; b.textContent = "Exporting"; say("Exporting"); exportError.replaceChildren();
-      try {
-        await download(await api("export", { ...body, format, ...(scope.value === "one" ? { frame: page.frame } : {}) }, signal), "pdbmine." + format);
-        say("Exported");
-      } catch (x) { if (!stopped(x)) exportError.replaceChildren(problem(x.message)); }
-      b.disabled = false; b.textContent = label;
-    } }, format === "csv" ? "CSV" : "Parquet");
-    const turn = o => { st.offset = o; loadMatches().then(() => matchesBox.scrollIntoView()); };
-    const angles = (m, k) => narrow ? deg(m.residues[k][at]) : m.residues[k].map(v => deg(v).padStart(5)).join("");
-    const names = narrow ? [`φ at ${page.frame + at + 1}`, `ψ at ${page.frame + at + 1}`] : ["φ", "ψ"];
-    const showConf = q.conformers !== "first", ens = page.matches.some(m => m.model !== 1);
-    const cols = ["Entry", "Chain", ens ? "Model" : null, showConf ? "Conformation" : null, "Organism", "Resolution", "Position", ...names, "Structure"].filter(Boolean);
-    const cell = (m, c) => {
-      const res = m.residues, link = `#/protein/${m.entry}?chain=${encodeURIComponent(m.label_chain)}&at=${res.seq_position[0]}`;
-      const mono = x => h("td", { class: "mono", "data-label": c }, x);
-      if (c === "Entry") return h("td", {}, h("a", { href: link }, m.entry));
-      if (c === "Chain") return h("td", { "data-label": c }, m.chain);
-      if (c === "Model") return mono(m.model);
-      if (c === "Conformation") return h("td", { "data-label": c }, m.conformation);
-      if (c === "Organism") return h("td", { class: "wrap" }, organism(m.organism));
-      if (c === "Resolution") return mono(m.resolution == null ? "–" : m.resolution.toFixed(2) + " Å");
-      if (c === "Position") return mono(minus(res.author_number[0]) + (res.insertion_code[0] || ""));
-      if (c === "Structure") return h("td", { class: "mono break", "data-label": c }, res.ss.map(x => x || "·").join(""));
-      return h("td", { class: "mono pre", "data-label": c }, angles(m, c === names[0] ? "phi" : "psi"));
-    };
-    replace(matchesBox, h("div", { class: "bar" }, h("h2", { id: "mh" }, `${short}, window ${page.frame + 1}`),
-      page.total ? [pager(page.offset, PAGE, page.total, turn), h("span", { class: "tools" }, F > 1 ? scope : null, save1("csv"), save1("parquet"))] : null), exportError,
-      page.total ? h("table", { class: "rows" }, h("caption", { class: "sr" }, `Matches for ${short}`), h("thead", {}, h("tr", {}, cols.map(c => h("th", { scope: "col" }, c)))),
-        h("tbody", {}, page.matches.map(m => h("tr", {}, cols.map(c => cell(m, c)))))) : h("p", { class: "pad" }, `No matches for ${short} with these filters.`));
-  }
-  loadMatches();
-  changed();
-}
-
-// The sequence as text: one tab stop, arrows to move, a bar for the window starting at each residue
-function sequence(seq, frames, most, W, onpick) {
-  const box = h("div", { class: "lines", role: "group", "aria-label": "Sequence" });
-  const cells = [...seq].map((a, i) => {
-    const n = frames[i]?.matches || 0, bar = h("i", n ? { style: { height: Math.max(1, 15 * n / most) + "px" } } : {});
-    const c = h("button", { tabindex: "-1", "aria-pressed": "false", "aria-label": residueName(a, i) + (i < frames.length ? `, window ${i + 1}, ${plural(n, "match", "matches")}` : "") },
-      h("span", { class: "l" }, a), h("span", { class: "u" }, bar));
-    c.i = i;
-    return c;
-  });
-  let per = 0, now = -1, frame = -1;
-  function layout() {
-    const w = box.clientWidth, next = w >= 1110 ? 60 : w >= 752 ? 40 : w >= 574 ? 30 : w >= 338 ? 20 : 10;
-    if (!w || next === per) return;
-    per = next;
-    const had = box.contains(document.activeElement) ? document.activeElement : null, lines = [];
-    for (let i = 0; i < seq.length; i += per) {
-      const line = h("div", { class: "ln" }, h("span", { class: "pos", "aria-hidden": "true" }, i + 1));
-      for (let j = i; j < Math.min(i + per, seq.length); j++) {
-        cells[j].classList.toggle("gap", j > i && (j - i) % 10 === 0);
-        line.append(cells[j]);
-      }
-      lines.push(line);
-    }
-    box.replaceChildren(...lines);
-    el.classList.toggle("long", lines.length > 6);
-    had?.focus({ preventScroll: true });
-  }
-  const jump = h("input", { type: "number", min: 1, max: seq.length, "aria-label": "Residue", placeholder: "Residue" });
-  const el = h("div", {}, h("form", { class: "jump", onsubmit: e => {
-    e.preventDefault();
-    const r = jump.valueAsNumber;
-    if (r >= 1 && r <= seq.length) { onpick(Math.floor(r) - 1); reveal(); }
-  } }, jump, h("button", { class: "btn" }, "Go")), box);
-  new ResizeObserver(layout).observe(box);
-  function reveal() {
-    const c = cells[now];
-    if (!c || !el.classList.contains("long")) return;
-    const a = c.getBoundingClientRect(), b = box.getBoundingClientRect();
-    if (a.top < b.top) box.scrollTop -= b.top - a.top; else if (a.bottom > b.bottom) box.scrollTop += a.bottom - b.bottom;
-  }
-  box.addEventListener("click", e => { const c = e.target.closest("button"); if (c) onpick(c.i); });
-  box.addEventListener("keydown", e => {
-    const c = e.target.closest("button");
-    if (!c || e.ctrlKey || e.metaKey || e.altKey) return;
-    const start = c.i - c.i % per, to = { ArrowLeft: c.i - 1, ArrowRight: c.i + 1, ArrowUp: c.i - per, ArrowDown: c.i + per, Home: start, End: Math.min(start + per, seq.length) - 1 }[e.key];
-    if (to == null) return;
-    e.preventDefault();
-    if (cells[to]) { c.tabIndex = -1; cells[to].tabIndex = 0; cells[to].focus(); }
-  });
-  return {
-    el, reveal,
-    select(r, f) {
-      if (now >= 0) { cells[now].classList.remove("on"); cells[now].setAttribute("aria-pressed", "false"); }
-      cells.forEach(c => { c.tabIndex = -1; });
-      if (f !== frame) {
-        for (let i = Math.max(0, frame); frame >= 0 && i < frame + W; i++) cells[i].classList.remove("inw", "w0");
-        for (let i = f; f >= 0 && i < f + W; i++) cells[i].classList.add("inw");
-        if (f >= 0) cells[f].classList.add("w0");
-      }
-      [now, frame] = [r, f];
-      if (r >= 0) { cells[r].classList.add("on"); cells[r].setAttribute("aria-pressed", "true"); }
-      cells[Math.max(0, r)].tabIndex = 0;
-    },
-  };
-}
-
 // ------------------------------------------------------------- protein ---
 async function protein(params, id, signal) {
   id = id.toUpperCase();
-  title(id || "Protein");
-  const input = h("input", { id: "pdb", class: "mono", value: id, autocomplete: "off", autocapitalize: "characters", spellcheck: "false", maxlength: 12 });
-  const error = h("p", { class: "error", id: "pdb-error", role: "alert" });
-  const finder = h("form", { class: "finder", onsubmit: e => { e.preventDefault(); const v = input.value.trim(); if (v) go("#/protein/" + encodeURIComponent(v.toUpperCase())); } },
-    h("div", { class: "field short" }, h("label", { for: "pdb" }, "PDB ID"), h("div", { class: "tools" }, input, h("button", { class: "btn tall" }, "Open")), error));
-  const head = h("h1", { tabindex: "-1" }, id || "Protein"), rest = h("div", {});
-  main.replaceChildren(h("div", { class: "title" }, head), finder, rest);
+  title(id);
+  const head = h("h1", { tabindex: "-1" }, id), rest = h("div", {});
+  main.replaceChildren(h("div", { class: "title" }, head), rest);
   scrollTo(0, 0);
-  if (!id) return input.focus();
   head.focus({ preventScroll: true });
   let e;
   try { e = await getJson(`protein/${encodeURIComponent(id)}?residues=false`, undefined, signal); }
   catch (x) {
     if (stopped(x)) return;
-    if (x.status !== 404) { rest.replaceChildren(problem(x.message, route)); return; }
-    head.textContent = "Protein"; title("Protein"); error.textContent = x.message; input.setAttribute("aria-invalid", "true"); input.setAttribute("aria-describedby", "pdb-error");
-    return input.focus();
+    return rest.replaceChildren(problem(x.message, x.status === 404 ? null : route), h("a", { href: "#/" }, "Search"));
   }
   head.after(h("a", { href: "https://www.rcsb.org/structure/" + encodeURIComponent(id), target: "_blank", rel: "noopener noreferrer" }, "RCSB PDB"));
   const fact = (k, v) => v == null || v === "" ? null : h("div", {}, h("dt", {}, k), h("dd", {}, v));
@@ -406,7 +88,7 @@ async function protein(params, id, signal) {
   function draw(chain, rows) {
     const label = x => `${x.name[0]}${x.name.slice(1).toLowerCase()} ${x.seq_position}`;
     const points = rows.filter(x => x.phi != null && x.psi != null).map(x => ({ x: x.phi, y: x.psi, group: groupOf(x.ss || "-"), text: `${label(x)}, ${SS[x.ss || "-"]}` }));
-    plot.setPoints(points, ["φ", "ψ"], `φ and ψ of chain ${name(chain)}, ${plural(points.length, "residue")}`);
+    plot.setResidues(points, ["φ", "ψ"], `φ and ψ of chain ${name(chain)}, ${plural(points.length, "residue")}`);
     const ss = {};
     let none = 0;
     rows.forEach(x => { if (x.ss) ss[x.ss] = (ss[x.ss] || 0) + 1; else none++; });
@@ -456,7 +138,7 @@ async function apiPage() {
   main.replaceChildren(h("div", { class: "prose" }, h("h1", {}, "API"),
     h("h2", {}, "Endpoints"), h("table", { class: "plain" }, rows([
       ["GET /v2/api/info", "Release, counts and options"], ["GET /v2/api/organisms?q=", "Organism names and taxonomy IDs"], ["POST /v2/api/search", "Matches, chains and entries per window"],
-      ["POST /v2/api/matches", "The matches of one window, by page"], ["POST /v2/api/density", "Counts over any two angles, and secondary structure"], ["POST /v2/api/export", "All matches as CSV or Parquet"],
+      ["POST /v2/api/matches", "The matches of one window, by page"], ["POST /v2/api/structure", "Secondary structure at every residue"], ["POST /v2/api/density", "Counts over any two angles, and secondary structure"], ["POST /v2/api/export", "All matches as CSV or Parquet"],
       ["POST /v2/api/targets", "Target sequences in, an ID that excludes similar chains out"], ["GET /v2/api/protein/{id}", "One entry, residue by residue"]].map(([a, b]) => [h("code", {}, a), b]))),
     h("p", {}, h("a", { href: "docs" }, "Interactive reference")),
     h("h2", {}, "Example"), code(`curl -s ${base}search \\\n  -H 'content-type: application/json' \\\n  -d '${JSON.stringify(EXAMPLE)}'`),
@@ -478,7 +160,9 @@ async function about() {
     h("h2", {}, "Code"), h("p", {}, link("https://github.com/ValafarLab/PDBMine", "ValafarLab/PDBMine"))));
 }
 
-document.querySelector('[data-nav="search"]').addEventListener("click", e => { e.preventDefault(); go("#/"); });
+function focusSearch(e) { const box = document.getElementById("seq"); if (box) { e.preventDefault(); box.focus(); } }
+document.querySelector('[data-nav="search"]').addEventListener("click", focusSearch);
+document.querySelector(".top .name").addEventListener("click", focusSearch);
 document.querySelector(".skip").addEventListener("click", e => { e.preventDefault(); main.focus(); });
 addEventListener("hashchange", route);
 route();

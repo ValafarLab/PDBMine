@@ -282,6 +282,9 @@ def test_points_and_structure(c):
     want = [[m["residues"]["phi"][2 - f], m["residues"]["psi"][2 - f]] for f in (0, 1) for m in pages[f]]
     assert d["points"] == [p for p in want if None not in p] and len(d["points"]) == d["with_angles"] > 5
     assert c.post("/v2/api/density", json={**q, "residue": 2, "points": 5}).json()["points"] is None
+    fine = c.post("/v2/api/density", json={**q, "residue": 2, "fine_bins": 180}).json()
+    assert fine["fine_counts"] == c.post("/v2/api/density", json={**q, "residue": 2, "bins": 180}).json()["counts"]
+    assert fine["counts"] == d["counts"]
     s = c.post("/v2/api/structure", json=q).json()["residues"]
     assert len(s) == 5
     for i, r in enumerate(s):

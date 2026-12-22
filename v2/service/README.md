@@ -39,7 +39,8 @@ proxy that has one.
 | `GET /v2/api/organisms?q=` | organisms by name, common name or taxonomy id |
 | `POST /v2/api/search` | matches, chains and entries per window |
 | `POST /v2/api/matches` | the fragments themselves, paged, with every field per residue |
-| `POST /v2/api/density` | 2D histogram of any two angles, and secondary structure counts |
+| `POST /v2/api/structure` | secondary structure at every residue of the sequence, over all windows covering it |
+| `POST /v2/api/density` | 2D histogram of any two angles, and secondary structure counts. `fine_bins` adds a finer histogram, `points` the angle pairs themselves when there are at most that many |
 | `POST /v2/api/export` | all matches as CSV or Parquet |
 | `POST /v2/api/targets` | upload target sequences (FASTA); returns an id that excludes similar chains |
 | `GET /v2/api/protein/{id}` | one entry; `?conformers=all&models=all&coordinates=true`; `?residues=false` lists its chains |
@@ -56,6 +57,8 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `exclude_targets` takes the id from `/targets`: chains matching a target by MMseqs2 at the given identity and
   coverage are dropped. Uploaded sequences are not stored, only the list of chains they matched.
 - A window never spans residues missing from the structure.
+- `region` on `/matches`, `/density` and `/export` keeps the matches whose angles at one residue lie in a rectangle, e.g.
+  `{"residue": 9, "x": "phi", "y": "psi", "x_range": [170, -170], "y_range": [0, 60]}`; a range may cross 180.
 
 ## Website
 

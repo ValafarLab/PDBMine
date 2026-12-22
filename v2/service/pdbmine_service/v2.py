@@ -78,6 +78,7 @@ class DensityQuery(Query):
     x: str = "phi"
     y: str = "psi"
     bins: int = 72
+    fine_bins: int | None = Field(None, description="Also count in this many bins, as `fine_counts`, for smoothing")
     points: int = Field(0, ge=0, le=5000, description="Also list the angle pairs, when there are at most this many")
     region: Region | None = Field(None, description="Also count the matches in this region, as `selected`")
 
@@ -334,11 +335,13 @@ def router(state):
             use = [q.frame]
         with state.slot():
             check_size(s, [frames[i] for i in use])
-            total, ss, n, points, parts, ss_in = 0, 0, 0, [], [], 0
+            total, fine, ss, n, points, parts, ss_in = 0, 0, 0, 0, [], [], 0
             for i in use:
                 m, off = s.find(frames[i], flt), q.residue - i
                 vx, vy = s.angle(q.x, m, off), s.angle(q.y, m, off)
                 total = total + s.density(vx, vy, q.bins)
+                if q.fine_bins is not None:
+                    fine = fine + s.density(vx, vy, q.fine_bins)
                 ss = ss + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
                 n += len(m)
                 if q.points and total.sum() <= q.points:
@@ -351,6 +354,8 @@ def router(state):
             pairs = int(total.sum())
             out = {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n, "x": q.x,
                    "y": q.y, "bins": q.bins, "with_angles": pairs, "counts": total.tolist(), **composition(ss)}
+            if q.fine_bins is not None:
+                out["fine_counts"] = fine.tolist()
             if q.points:
                 out["points"] = [[a / 100, b / 100] for a, b in points] if pairs <= q.points else None
             if q.region:
