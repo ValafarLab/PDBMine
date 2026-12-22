@@ -71,8 +71,8 @@ function paint(c, size, u, d, view) {
 }
 const cased = (c, u, color, draw) => { for (const [w, s] of [[6, "#fff"], [2, color]]) { c.lineWidth = w * u; c.strokeStyle = s; c.beginPath(); draw(); c.stroke(); } };
 
-// options: small (no axes, readout or keyboard), onselect(box or null)
-export function anglePlot({ small = false, onselect } = {}) {
+// options: small (no axes, readout or keyboard), onselect(box or null), ondraft(box while it is drawn, then null)
+export function anglePlot({ small = false, onselect, ondraft } = {}) {
   const canvas = h("canvas", small ? { "aria-hidden": "true" } : { tabindex: "0", role: "application", "aria-roledescription": "plot" });
   const read = h("p", { class: "readout mono" }), legend = h("div", { class: "legend mono" });
   const frame = h("div", { class: "frame" }, canvas), base = document.createElement("canvas");
@@ -98,7 +98,7 @@ export function anglePlot({ small = false, onselect } = {}) {
     const n = d.with_angles || 0;
     view.dots = !!d.points && n <= MAX_DOTS;
     view.shape = null;
-    if (view.kind !== "density" || !d.fine_counts || n < MIN_SHAPE) return;
+    if (view.kind !== "density" || !d.fine_counts || n < MIN_SHAPE || !view.sigma) return;
     const z = smooth(d.fine_counts, view.sigma);
     view.shape = { z, at: levels(z, SHARES) };
   }
@@ -135,7 +135,7 @@ export function anglePlot({ small = false, onselect } = {}) {
     if (mark) cased(c, u, INK, () => c.arc(X(mark[0], size), Y(mark[1], size), 6 * u, 0, 7));
   }
   // A box is [x from, x to, y from, y to] in degrees; from > to crosses 180. As bins, "to" may pass 72.
-  const bins = s => [0, 2].flatMap(i => { const a = Math.round((s[i] + 180) / 5), z = Math.round((s[i + 1] + 180) / 5); return [a, z > a ? z : z + 72]; });
+  const bins = s => [0, 2].flatMap(i => { const a = (s[i] + 180) / 5, z = (s[i + 1] + 180) / 5; return [a, z > a ? z : z + 72]; });
   const toBox = (a, b) => [0, 1].flatMap(i => {
     let lo = Math.min(a[i], b[i]), hi = Math.max(a[i], b[i]) + 1;
     if (hi - lo >= 72) return [-180, 180];
@@ -143,7 +143,9 @@ export function anglePlot({ small = false, onselect } = {}) {
     return [lo * 5 - 180, (hi > 72 ? hi - 72 : hi) * 5 - 180];
   });
 
+  let told = null;
   function describe() {
+    if (ondraft && (draft?.box || null) !== told) ondraft(told = draft?.box || null);
     if (draft) read.textContent = extent(draft.box, names);
     else if (!cursor) read.textContent = "";
     else if (cursor.text) read.textContent = `${cursor.text}: ${names[0]} ${minus(cursor.x.toFixed(1))}, ${names[1]} ${minus(cursor.y.toFixed(1))}`;
@@ -183,6 +185,7 @@ export function anglePlot({ small = false, onselect } = {}) {
       } else move(under(e));
     });
     canvas.addEventListener("pointerup", () => { const done = draft && start; start = null; if (done) select(draft.box); });
+    canvas.addEventListener("dblclick", () => { if (box) select(null); });
     canvas.addEventListener("pointercancel", () => { start = null; draft = null; over(); describe(); });
     canvas.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && !start) move(null); });
     canvas.addEventListener("blur", () => { if (!start) { draft = null; move(null); } });
@@ -212,7 +215,7 @@ export function anglePlot({ small = false, onselect } = {}) {
   function label() {
     if (small) return;
     const p = d.counts && d.max ? peak() : null;
-    canvas.setAttribute("aria-label", text + (p ? `, ${view.kind} view, densest at ${names[0]} ${range(p.x, 72)}, ${names[1]} ${range(p.y, 72)}` : ""));
+    canvas.setAttribute("aria-label", text + (p && view.kind === "density" && !view.shape ? ", matches only" : p ? `, ${view.kind} view, densest at ${names[0]} ${range(p.x, 72)}, ${names[1]} ${range(p.y, 72)}` : ""));
     const swatch = (k, t) => h("span", {}, h("i", { class: "swatch " + k }), t);
     legend.replaceChildren(...!d.max ? [] : view.kind === "counts" ? [h("span", {}, "1"), h("i", { class: "scale" }), h("span", {}, `${num(d.max)} per 5° bin`)] :
       [...view.shape ? [swatch("r50", "50%"), swatch("r80", "80%"), swatch("r95", "95% of density")] : [], ...view.dots ? [swatch("dot", "match")] : []]);

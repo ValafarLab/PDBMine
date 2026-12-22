@@ -8,7 +8,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
-from . import __version__, v1, v2
+from . import __version__, v2
 from .config import Config
 from .search import BadRequest, NotFound
 from .state import Busy, State
@@ -82,9 +82,7 @@ def create_app(cfg=None):
     app.state.pdbmine = state
     app.add_middleware(BodyLimit, limit=cfg.max_body)
     app.add_middleware(Headers)
-    app.include_router(v1.router(state))
     app.include_router(v2.router(state))
-    app.add_exception_handler(v1.V1Error, v1.v1_error_response)
 
     def answer(code):
         return lambda _, e: JSONResponse({"error": str(e)}, code)

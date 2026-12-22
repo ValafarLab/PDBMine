@@ -1,10 +1,12 @@
 // Routing and the pages.
 import { ANGLES, SS, copyText, deg, getJson, groupOf, h, info, methodName, minus, num, organism, pager, plural, problem, replace,
   residueName, save, say, structureBar } from "./ui.js";
+import { aboutPage } from "./about.js";
+import { apiJump, apiPage } from "./pages.js";
 import { searchPage } from "./search.js";
 import { anglePlot } from "./plot.js";
 
-const main = document.getElementById("main");
+const main = document.getElementById("main"), query = document.getElementById("query");
 const ROWS = 100;
 let leave = new AbortController();          // aborted when the page changes
 
@@ -13,6 +15,9 @@ const title = t => { document.title = t ? `${t}, PDBMine` : "PDBMine"; };
 const go = hash => { if (location.hash === hash) route(); else location.hash = hash; };
 
 async function route() {
+  // Within the API page the address only names a section
+  const [, place, part] = location.hash.slice(1).split("?")[0].split("/");
+  if (place === "api" && apiJump(part)) return;
   leave.abort();
   leave = new AbortController();
   document.querySelectorAll("dialog").forEach(d => d.close());
@@ -20,12 +25,14 @@ async function route() {
   const [path, search] = (location.hash.slice(1) || "/").split("?"), params = new URLSearchParams(search);
   const [, page, raw] = path.split("/");
   document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === (page && page !== "results" ? page : "search") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  // The query stays in the header while going from one search to another
+  if (["protein", "api", "about"].includes(page)) { query.replaceChildren(); query.parentElement.classList.remove("searching"); }
   try {
     let id = "";
     try { id = decodeURIComponent(raw || ""); } catch { /* not an address of ours */ }
     if (page === "protein" && id) await protein(params, id, leave.signal);
-    else if (page === "api") await apiPage();
-    else if (page === "about") await about();
+    else if (page === "api") { title("API"); await apiPage(main, id, leave.signal); }
+    else if (page === "about") { title("About"); await aboutPage(main, leave.signal); scrollTo(0, 0); }
     else await searchPage(main, params, leave.signal, go);
   } catch (e) {
     if (!stopped(e)) main.replaceChildren(problem(e.message, route));
@@ -93,7 +100,7 @@ async function protein(params, id, signal) {
     const ss = {};
     let none = 0;
     rows.forEach(x => { if (x.ss) ss[x.ss] = (ss[x.ss] || 0) + 1; else none++; });
-    replace(side, h("h2", { class: "big" }, `Chain ${name(chain)}`),
+    replace(side, h("h2", {}, `Chain ${name(chain)}`),
       h("dl", { class: "facts one" }, fact("Organism", organism(chain.organism)), fact("UniProt", (chain.uniprot || "").replaceAll(",", ", ")), fact("Residues", num(rows.length))), pickers, structureBar(ss, none));
     if (st.offset == null) { const k = rows.findIndex(x => x.seq_position === at); st.offset = k > 0 ? Math.floor(k / ROWS) * ROWS : 0; }
     residues(chain, rows, label);
@@ -126,40 +133,6 @@ const rowsOf = chains => chains.flatMap(c => {
   const r = c.residues, keys = Object.keys(r);
   return (r[keys[0]] || []).map((_, i) => ({ chain: c.chain, label_chain: c.label_chain, model: c.model, ...Object.fromEntries(keys.map(k => [k, r[k][i]])), author: minus(r.author_number[i]) + (r.insertion_code[i] || "") }));
 });
-
-// ---------------------------------------------------------- text pages ---
-const EXAMPLE = { sequence: "AKYVCKICGYIYDEDAGDPDNGVSPG", window: 7, filters: { before: "2022-05-01", max_resolution: 2.5, nonredundant: 90 } };
-const code = text => h("div", { class: "code" }, h("pre", {}, h("code", {}, text)), copyButton(text));
-const copyButton = text => { const b = h("button", { class: "btn", onclick: () => copyText(text, b) }, "Copy"); return b; };
-const rows = list => h("tbody", {}, list.map(r => h("tr", {}, r.map((c, i) => h(i ? "td" : "th", i ? {} : { scope: "row" }, c)))));
-
-async function apiPage() {
-  title("API");
-  const i = await info(), base = new URL("v2/api/", location.href.split("#")[0]).href;
-  main.replaceChildren(h("div", { class: "prose" }, h("h1", {}, "API"),
-    h("h2", {}, "Endpoints"), h("table", { class: "plain" }, rows([
-      ["GET /v2/api/info", "Release, counts and options"], ["GET /v2/api/organisms?q=", "Organism names and taxonomy IDs"], ["POST /v2/api/search", "Matches, chains and entries per window"],
-      ["POST /v2/api/matches", "The matches of one window, by page"], ["POST /v2/api/structure", "Secondary structure at every residue"], ["POST /v2/api/density", "Counts over any two angles, and secondary structure"], ["POST /v2/api/export", "All matches as CSV, Parquet or the v1 layout"],
-      ["POST /v2/api/targets", "Target sequences in, an ID that excludes similar chains out"], ["GET /v2/api/protein/{id}", "One entry, residue by residue"]].map(([a, b]) => [h("code", {}, a), b]))),
-    h("p", {}, h("a", { href: "docs" }, "Interactive reference")),
-    h("h2", {}, "Example"), code(`curl -s ${base}search \\\n  -H 'content-type: application/json' \\\n  -d '${JSON.stringify(EXAMPLE)}'`),
-    h("h2", {}, "Limits"), h("table", { class: "plain" }, rows([["Sequence", plural(i.limits.sequence, "residue")], ["Window", plural(i.limits.window, "residue")], ["Export", plural(i.limits.export_rows, "row")]])),
-    h("h2", {}, "Version 1"), h("p", {}, "The first PDBMine API is still served at ", h("code", {}, "/v1/api"), ", with the same requests and answers.")));
-}
-
-const CITE = "Cole C, Ott C, Valdes D, Valafar H. PDBMine: A Reformulation of the Protein Data Bank to Facilitate Structural Data Mining. 2019 International Conference on Computational Science and Computational Intelligence (CSCI), 2019. doi:10.1109/CSCI49370.2019.00272";
-async function about() {
-  title("About");
-  const i = await info(), link = (href, text) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
-  const v = i.versions || {};
-  main.replaceChildren(h("div", { class: "prose" }, h("h1", {}, "About"),
-    h("h2", {}, "Citation"), h("p", {}, CITE), h("div", { class: "tools" }, copyButton(CITE), link("https://doi.org/10.1109/CSCI49370.2019.00272", "DOI")),
-    h("h2", {}, "Database"), h("table", { class: "plain" }, rows([["Release", i.release], ["Newest entry", i.latest_release_date], ["Entries", num(i.entries)], ["Protein chains", num(i.chains)],
-      ["Residues", num(i.residues)], ["Alternate conformations", num(i.alternate_conformations)]].filter(r => r[1]))),
-    h("h2", {}, "Sources"), h("table", { class: "plain" }, rows([["Structures", link("https://www.wwpdb.org/", "wwPDB")], ["Angles", `Gemmi ${v.gemmi || ""}`], ["Secondary structure, accessibility", (v.dssp || "DSSP 4").replace("mkdssp version", "DSSP")],
-      ["Relative accessibility", link("https://doi.org/10.1371/journal.pone.0080635", "Tien et al. 2013")], ["Target search", "MMseqs2"]])),
-    h("h2", {}, "Code"), h("p", {}, link("https://github.com/ValafarLab/PDBMine", "ValafarLab/PDBMine"))));
-}
 
 function focusSearch(e) { const box = document.getElementById("seq"); if (box) { e.preventDefault(); box.focus(); } }
 document.querySelector('[data-nav="search"]').addEventListener("click", focusSearch);

@@ -15,7 +15,7 @@ from starlette.background import BackgroundTask
 from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
 from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
 from .targets import Targets
-from .v1 import frame_matches, view_of, write_tar
+from .v1_format import frame_matches, write_tar
 
 NUMERIC = (*ANGLES, "acc", "bfactor", "occupancy")
 DECIMALS = {**{k: 2 for k in ANGLES}, "acc": 1, "bfactor": 2, "occupancy": 4}
@@ -84,6 +84,12 @@ class DensityQuery(Query):
     region: Region | None = Field(None, description="Also count the matches in this region, as `selected`")
 
 
+class StructureQuery(Query):
+    angles: list[str] = Field([], max_length=2, description="Two angles, such as phi and psi: also count each of them "
+                                                            "at every residue, over the matches that have both")
+    bins: int = 72
+
+
 class ExportQuery(Query):
     frame: int | None = Field(None, ge=0, description="One window; left out, all of them")
     region: Region | None = Field(None, description="Leaves out the windows that do not contain its residue")
@@ -127,7 +133,8 @@ class Reader:
         return {"chain": a["chain_auth"][c].decode(), "label_chain": a["chain_label"][c].decode(),
                 "organism": n["organism"][a["chain_organism"][c]] or None,
                 "taxonomy_id": n["taxonomy_id"][a["chain_taxonomy_id"][c]] or None,
-                "uniprot": n["uniprot"][a["chain_uniprot"][c]] or None}
+                "uniprot": n["uniprot"][a["chain_uniprot"][c]] or None,
+                "cluster_90": int(a["chain_cluster90"][c]) if a["chain_cluster90"][c] >= 0 else None}
 
     def residues(self, m, w):
         """Per match: {field: [value per residue]}."""
@@ -297,16 +304,32 @@ def router(state):
                 "seconds": round(time.perf_counter() - t, 3)}
 
     @r.post("/structure")
-    def structure(q: Query):
-        """Secondary structure at every residue of the sequence, over all windows that cover it."""
+    def structure(q: StructureQuery):
+        """Secondary structure at every residue of the sequence, over all windows that cover it. With `angles`, the
+        distribution of each angle as well."""
         s, frames, flt = prepare(q)
+        w, n_res = q.window, len(frames) + q.window - 1
+        if len(q.angles) == 1:
+            raise BadRequest("angles must be two angles")
+        s.check_bins(q.bins)
+        n = np.zeros((n_res, len(SS_CODES)), np.int64)
+        turns = np.zeros((n_res, 2, q.bins if q.angles else 0), np.int64)
         with state.slot():
             check_size(s, frames)
-            seen = {f: s.ss_counts(s.find(f, flt), q.window) for f in dict.fromkeys(frames)}
-        n = np.zeros((len(frames) + q.window - 1, len(SS_CODES)), np.int64)
-        for i, f in enumerate(frames):
-            n[i:i + q.window] += seen[f]
-        return {"release": s.ix.release, "residues": [composition(x) for x in n]}
+            where = {}
+            for i, f in enumerate(frames):
+                where.setdefault(f, []).append(i)
+            for f, at in where.items():
+                m = s.find(f, flt)
+                ss, t = s.ss_counts(m, w), s.profile(m, w, q.angles, q.bins) if q.angles else 0
+                for i in at:
+                    n[i:i + w] += ss
+                    turns[i:i + w] += t
+        out = [composition(x) for x in n]
+        if q.angles:
+            for r, t in zip(out, turns.tolist()):
+                r["angles"] = t
+        return {"release": s.ix.release, "residues": out}
 
     @r.post("/matches")
     def matches(q: MatchQuery):
@@ -336,7 +359,7 @@ def router(state):
             use = [q.frame]
         with state.slot():
             check_size(s, [frames[i] for i in use])
-            total, fine, ss, n, points, parts, ss_in = 0, 0, 0, 0, [], [], 0
+            total, fine, ss, n, points, found, parts, ss_in = 0, 0, 0, 0, [], [], [], 0
             for i in use:
                 m, off = s.find(frames[i], flt), q.residue - i
                 vx, vy = s.angle(q.x, m, off), s.angle(q.y, m, off)
@@ -345,6 +368,7 @@ def router(state):
                     fine = fine + s.density(vx, vy, q.fine_bins)
                 ss = ss + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
                 n += len(m)
+                found.append(m)
                 if q.points and total.sum() <= q.points:
                     ok = (vx > -32768) & (vy > -32768)
                     points += np.stack([vx[ok], vy[ok]], axis=1).tolist()
@@ -353,7 +377,8 @@ def router(state):
                     parts.append(m)
                     ss_in = ss_in + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
             pairs = int(total.sum())
-            out = {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n, "x": q.x,
+            out = {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n,
+                   "clusters_90": s.distinct(found, 90), "x": q.x,
                    "y": q.y, "bins": q.bins, "with_angles": pairs, "counts": total.tolist(), **composition(ss)}
             if q.fine_bins is not None:
                 out["fine_counts"] = fine.tolist()
@@ -363,7 +388,7 @@ def router(state):
                 if not parts:
                     raise BadRequest("no window contains both residues")
                 both = Matches(*(np.concatenate([getattr(m, k) for m in parts]) for k in Matches.__slots__))
-                out["selected"] = {**s.counts(both), **composition(ss_in)}
+                out["selected"] = {**s.counts(both), "clusters_90": s.distinct(parts, 90), **composition(ss_in)}
         return out
 
     @r.post("/export")
@@ -391,7 +416,7 @@ def router(state):
                 raise BadRequest(f"{n:,} matches of {w} residues are too many for the v1 format, which stops at "
                                  f"{cfg.max_v1_residues:,} residues; add filters or export one window at a time")
             for i, m in found:
-                names, tag, phi, psi = frame_matches(s, view_of(s), m, w)
+                names, tag, phi, psi = frame_matches(s, m, w)
                 yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])}", frames[i], i, [names[k] for k in tag],
                        phi.tolist(), psi.tolist())
         os.close(fd)
@@ -498,6 +523,8 @@ def router(state):
                                        cols["seq_position"], cols["altloc"]))
                 out.append({**rd.chain(c), "model": int(a["run_model"][run]),
                             "gaps": int((a["aa"][start:start + n] == GAP).sum()), "residues": cols})
+        if chain is not None and not out:
+            raise NotFound(f"{pdb_id.upper()} has no protein chain {chain}")
         return {"release": s.ix.release, **rd.entry(e), "models": int(a["entry_models"][e]), "chains": out}
 
     def coords(s, pdb_id, asym, model, seq, altloc):

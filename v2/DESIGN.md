@@ -1,7 +1,7 @@
 ---
 version: 2
 name: PDBMine
-description: "Browser interface for PDBMine v2: search a protein sequence and read the backbone angles its fragments take across the PDB. Set like a journal page: the query is an editable sentence, the sequence is text, the Ramachandran plot is the figure. One live search page. A band of University of South Carolina garnet holds the query; everything below is white paper with black rules. No boxes, no shadows, square corners."
+description: "Browser interface for PDBMine v2: search a protein sequence and read the backbone angles its fragments take across the PDB. The page opens on the whole protein: every residue is a column showing how often each φ and ψ occurs. Below it, one residue in detail. A slim band of University of South Carolina garnet holds the query; everything below is white paper with black rules. No boxes, no shadows, square corners."
 
 colors:
   bg: "#FFFFFF"
@@ -21,11 +21,11 @@ colors:
   region: { r95: "#F8DDD2", r80: "#E8968F", r50: "#CC2E40" }
 
 typography:
-  residue-name: { fontFamily: STIX Two Text, fontSize: 56px, lineHeight: 60px, fontWeight: 500 }
+  residue-name: { fontFamily: STIX Two Text, fontSize: 34px, lineHeight: 40px, fontWeight: 500 }
   page-title: { fontFamily: STIX Two Text, fontSize: 34px, lineHeight: 40px, fontWeight: 500 }
   section: { fontFamily: STIX Two Text, fontSize: 24px, lineHeight: 30px, fontWeight: 500 }
   plot-title: { fontFamily: STIX Two Text, fontSize: 24px, lineHeight: 30px, fontWeight: 500 }
-  sentence: { fontFamily: STIX Two Text, fontSize: 23px, lineHeight: 38px, fontWeight: 400 }
+  sentence: { fontFamily: Libre Franklin, fontSize: 16px, lineHeight: 28px, fontWeight: 400 }
   body: { fontFamily: Libre Franklin, fontSize: 16px, lineHeight: 25px, fontWeight: 400 }
   control: { fontFamily: Libre Franklin, fontSize: 14px, lineHeight: 20px, fontWeight: 600 }
   table: { fontFamily: Libre Franklin, fontSize: 14px, lineHeight: 20px, fontWeight: 400 }
@@ -43,13 +43,16 @@ breakpoints: { phone: "max-width 700px", stacked: "max-width 1159px" }
 
 ## Overview
 
-One live page. The garnet band on top is the query: sequence, window size, filter sentence. Below it, the sequence strip, the residue and window picker, the tallies and the matches run down the left; the plot stays in view at the right. There is no Search button and no separate results page: the page updates as the query changes. It opens already showing a real example.
+A researcher arrives with a protein and asks what the PDB says about its backbone. The page answers that first, for every residue at once, and then for one residue in detail.
 
-- Hierarchy comes from the band, from type and from 2px black rules above sections. There are no cards, panels or shadows.
-- Below the band, garnet means "selected" or "you can act on this". It is never decoration.
-- Serif for headings and the sentence, sans for controls and tables, mono for every sequence and number.
-- The filter sentence is both the summary of the query and the way to change it. Changed phrases carry a remove control, so there is no separate row of tags.
-- The plot stays in view beside the matches on wide screens, because hovering a match marks it there.
+1. **The query** is one line in the garnet header: sequence, window size, filters. There is no Search button: the page updates as the query changes, and opens already showing a real example.
+2. **The landscape** is the picture of the whole sequence: structure, φ, ψ and match counts, one column per residue. Flat bands are helices; two bands in a column mean the PDB is undecided.
+3. **One residue**, chosen in the landscape, fills three columns: the residue and its numbers, its Ramachandran plot, its matches.
+
+- Hierarchy comes from size, type and 2px black rules above sections. There are no cards, panels or shadows.
+- Below the header, garnet means "selected", "you can act on this" or, in the landscape and plots, "dense". It is never decoration.
+- Serif for headings, sans for controls and tables, mono for every sequence and number.
+- Anything used less often sits behind a disclosure button, closed at first. Defaults are never written out: only what a visitor has changed appears.
 
 ## Colors
 
@@ -64,7 +67,7 @@ The palette is the University of South Carolina's (sc.edu, Communications toolbo
   --mu: #5C5C5C;      /* secondary text (70% black) */
   --bd: #C7C7C7;      /* row hairlines, decorative only (30% black) */
   --bi: #767676;      /* control borders, plot frame, count bars */
-  --ac: #73000A;      /* garnet: the band, links, selection, focus */
+  --ac: #73000A;      /* garnet: the header, links, selection, focus */
   --on-ac: #FFFFFF;
   --sel: #FFF2E3;     /* sandstorm: selected window, marked row */
   --err: #B3261E;
@@ -88,7 +91,7 @@ Counts run through `#FFE9D6 #F5BDA6 #E07A72 #CC2E40 #73000A #2B0004` (in `plot.j
 
 The outline `--tx` is 14.6 on `--r95`, 8.3 on `--r80` and 3.6 on `--r50`.
 
-**On the band** everything is white (12.12 on garnet): text, button borders, the slider, the 2px underline of sentence values and the focus ring. Fields keep a white fill with `--tx` text. Errors are `--err` on a white strip. Structure colors and the plot are never drawn on the band: blue and green do not read on garnet.
+**On the header** everything is white (12.12 on garnet): text, button borders, the 2px underline of filter values and the focus ring. Fields keep a white fill with `--tx` text. Errors are `--err` on a white strip. Structure colors and the plot are never drawn on the band: blue and green do not read on garnet.
 
 `--bd` is too light to carry meaning. Structure colors always appear with a word, a DSSP letter or a pattern; residue letters are never colored by structure.
 
@@ -107,12 +110,12 @@ body { font: 16px/25px var(--sans); }
 
 | Use | Font | Size/line | Weight |
 |---|---|---|---|
-| Residue name ("Gly 10") | serif | 56/60, phone 48/56 | 500 |
+| Residue name ("Gly 10") | serif | 34/40 | 500 |
 | Page title (Protein, API, About) | serif | 34/40 | 500 |
 | Wordmark | serif | 30/36 | 500 |
 | Section heading | serif | 24/30 | 500 |
-| Plot title ("Gly 10") | serif | 24/30 | 500 |
-| Filter sentence | serif | 23/38, phone 21/38, values 600 | 400 |
+| Plot title ("Ramachandran plot") | serif | 24/30 | 500 |
+| Filters in use | serif | 23/38, phone 21/38, values 600 | 400 |
 | Body, inputs | sans | 16/25 | 400 |
 | Buttons, field labels | sans | 14/20 | 600 |
 | Tables | sans, numbers mono | 14/20, headers 600 | 400 |
@@ -133,31 +136,24 @@ Subset to Latin plus `φ ψ χ ω α π σ ° Å − – · × ← → ₀ ₁ �
 
 ## Layout
 
-Content is at most 1232px wide, centered, with 24px side padding (12px on phones). The header and the band run the full width of the window.
+Content is at most 1232px wide, centered, with 24px side padding (12px on phones). The header runs the full width of the window and scrolls away with the page. Nothing is sticky.
 
-1. Header, garnet: wordmark left, `Search  API  About` right.
-2. Band, garnet, search page only: two equal columns with a 48px gap. Left: the sequence box with `Choose file` on its label row, then the window size. Right: the filter sentence, `All filters`, `Copy`, and the status line. One column on phones.
-3. White, from 1160px two columns with a 40px gap:
-   - left: strip key and sequence strip; picker (Previous, residue name, Next, then the window buttons); tallies beside the structure bar and table; 2px rule, matches.
-   - right, 552px: plot title, plot, legend, readout, selection line, controls. `position: sticky; top: 12px` when the window is at least 740px high.
-4. Below 1160px, one column: strip, picker, plot, details, matches. The DOM is in this order at every width.
+1. **Header**, garnet: wordmark, query bar, `API  About`. Under 1160px the bar takes a row of its own. Pages without a query add `Search` to the links.
+2. **Landscape**, full width.
+3. **One residue**, three regions side by side, in this DOM order: residue, plot, matches.
 
-**The picker belongs directly under the strip,** next to the plot. Choosing a residue and one of its windows is the main action on the page, and its effect on the plot must be visible at once.
+| Window | Columns | Gap | Plot |
+|---|---|---|---|
+| 1280 and up | 264, 406, rest | 32 | 360 |
+| 1160 to 1279 | 232, 352, rest | 24 | 288 |
+| 701 to 1159 | 264, rest; matches across the full width below | 32 | 360, or what fits |
+| up to 700 | one column | | 288; 216 at 320 |
 
-| | 1440 | 768 | 375 | 320 |
-|---|---|---|---|---|
-| Residues per line | 30 | 30 | 20 | 10 |
-| Residue cell | 17 x 54 | 17 x 54 | 15 x 54 | 15 x 54 |
-| Plot, one | 504px | 576px | 288px | 216px |
-| Results | two columns | one column | one column | one column |
-| Matches | table | table | stacked rows | stacked rows |
-| Filter editor | popover | popover | bottom sheet | bottom sheet |
+Each of the three starts with a 2px `--tx` rule, 12px above its heading; 32px separates them when stacked (28px on phones). Inside a region the steps are 4, 8, 12 and 16px.
 
-**Residues per line** follows the width of the strip: 60 from 1110px, 40 from 752px, 30 from 574px, 20 from 338px, otherwise 10. Recompute on resize and keep the selection.
+**Plot size:** 72 times the smaller of the cap and floor((column width − 46) / 72), at least 3. The cap is 5, and 4 from 1160 to 1279px.
 
-**Plot size:** 72 times the smaller of the cap and floor((column width − 46) / 72), at least 3. The cap is 8 for one plot below 1160px, otherwise 7.
-
-**When two plots are pinned,** the page becomes one column at every width: strip, picker, the two plots in a row (stacked on phones), details, matches. The plot is not sticky then.
+**When two plots are pinned,** the pair takes the plot and matches columns and the matches move below at full width. Under 1160px the pair takes a full row; on phones the two are stacked.
 
 ## Shapes and depth
 
@@ -182,10 +178,13 @@ One transition exists: the plot's drawing cross-fades from the old image to the 
 | Type | Style | Use |
 |---|---|---|
 | Primary | `--ac` fill, white text, 12px 20px padding, 44px min height | Apply, Upload, Open {ID} |
-| Default | `--sf` fill, 1px `--bi`, 6px 10px padding, 34px tall | CSV, Parquet, PNG, Choose file, All filters, Copy, pager, Pin, Unpin |
-| Toggle | white, 1px `--bi`; pressed: `--ac` fill, white text, `aria-pressed` | window buttons, Density and Counts, Select area, Pin |
+| Default | `--sf` fill, 1px `--bi`, 6px 10px padding, 34px tall | CSV, Parquet, PNG, Choose file, Filters, Copy as text, pager, Unpin |
+| Toggle | white, 1px `--bi`; pressed: `--ac` fill, white text, `aria-pressed` | window buttons, Density and Counts, Select area, Pin to compare |
+| Disclosure | as Toggle, filled when open, `aria-expanded` and `aria-controls`, no chevron | Plot options, DSSP codes, Export |
 | Step | 44 x 44, `--sf`, 1px `--bi` | Previous and Next residue |
-| Remove | 24 x 24 hit area inside the sentence, glyph `×` (U+00D7), no fill | remove a changed filter phrase |
+| Remove | 24 x 24 hit area after a filter value, glyph `×` (U+00D7), no fill | remove a changed filter phrase |
+
+A disclosure shows and hides the panel after it (`hidden`), without moving focus. Escape in the panel or on the button closes it and returns focus to the button. It stays open when the residue, window or page changes.
 
 Hover: border becomes `--tx`. Disabled: `--mu` text on `--sf`, using the `disabled` attribute. On phones, default and toggle buttons are at least 44px tall; the Remove button is 28 x 34 there.
 
@@ -202,11 +201,23 @@ Never remove it. On an accent-filled control the 2px white gap keeps the ring vi
 
 White, 1px `--bi`, 9px 12px padding, 16px text, label above in 14/20 600. Invalid: 2px `--err` border, `aria-invalid="true"`, and the message directly below in `--err` at 14/20, linked by `aria-describedby`. Placeholders are not labels.
 
-### Input block
+### Query bar
 
-Label "Sequence or PDB ID", then one textarea: 3 lines, mono 16/24, `resize: vertical`, no autocorrect, autocapitalize or spellcheck, with the example sequence already in it. On the label's row, at the right: `Choose file`, and when the box holds a PDB ID, `Open 1IRO`. Under the box, the window size.
+Three white controls on the header, 44px high, 8px apart, at every width above 700px:
 
-**One height, always.** The textarea is 3 lines in every state: at the start, with results, after an error. Longer text scrolls inside it; the sequence strip below shows the whole sequence. Because it never changes size, nothing jumps when results appear. A visitor may drag it taller; that is the visitor's change and is kept.
+1. **Sequence:** the label "Sequence or PDB ID", the sequence in a one-line mono `<textarea>` (15px, no wrapping), and a 64px place for the busy word. Takes the remaining width.
+2. **Window size:** 236px. The label, `−`, a number field (48px, no native spinners), `+`. Changed in place; there is no other way in.
+3. **`Filters`**, or "Filters, 2".
+
+From 1160px the bar stands between the wordmark and the links. Below that it has a row of its own; at 900px and under the sequence takes a full row, with the other two under it. On phones the labels stand above the controls, the boxes are 72px high, the buttons 44px, the text 16px, and `Filters` fills its row.
+
+- **The sequence opens where it is.** On focus its box grows over the page, so nothing below moves: 3 to 8 wrapped lines, then scrolling, a 2px `--tx` border, and under the text `Choose file`, with `Open 1IRO` before it when the field holds a PDB ID.
+- **It is there to be replaced.** Entering it from rest selects everything, so a newcomer pastes over the example; a second click places the caret. Paste, drop and Enter apply at once, and the field then shows the sequence that was read.
+- **Closing:** Enter (when the sequence is good), Escape, or leaving the box. Closing never applies or loses anything. Escape keeps the focus in the field, and puts back what the results are for if the sequence or window was refused. A message with a button closes it too, or it would be covered.
+- `Choose file` and `Open` do not take the focus from the field when pressed, or the box would close before the click arrives.
+- **Errors** stand in the control's own box, under the control, and grow over the page in the same way.
+- **`−` and `+`** are named "Decrease window size" and "Increase window size", stop at 1 and at the smaller of the limit and the sequence length (`aria-disabled`, so they keep the focus), and the screen-reader status says "Window size 6".
+- **The filters in use** are listed under the bar, because they change every result.
 
 **What the box takes.** It accepts, after trimming:
 
@@ -218,18 +229,18 @@ Label "Sequence or PDB ID", then one textarea: 3 lines, mono 16/24, `resize: ver
 
 A digit is never valid in a sequence, so an ID cannot be mistaken for one. An unknown ID shows the server's message under the box (`role="alert"`) and keeps the results. Dropping or choosing a file: over 1 MB gives "The file is larger than 1 MB."; more than one file gives "Drop one file."; text containing NUL bytes gives "That file is not text." A file with more than one FASTA record gives "There is more than one sequence. Enter one at a time." A successful file replaces the box content with the sequence and updates at once.
 
-**Drop target.** The textarea. While a file is dragged over it, it gets a 2px `--ac` outline with 2px offset; no text. The keyboard and touch equivalent is `Choose file` (a native file input behind a default button, 44px on phones).
+**Drop target.** The textarea. While a file is dragged over it, the box shows a 2px `--ac` outline; no text. The keyboard and touch equivalent is `Choose file` (a native file input behind a default button, 44px on phones).
 
-**Enter.** Enter in the box, the window number or the slider applies at once, skipping the debounce. In the textarea, Shift+Enter inserts a line break; Enter does not. Ignore Enter while an IME is composing. Handle it in `keydown`: the page has several fields and no submit button, so implicit form submission is not reliable. Pasting or dropping applies at once.
+**Enter.** Enter in the box or the window number applies at once, skipping the debounce. In the textarea, Shift+Enter inserts a line break; Enter does not. Ignore Enter while an IME is composing. Handle it in `keydown`: the page has several fields and no submit button, so implicit form submission is not reliable. Pasting or dropping applies at once.
 
-**Window size.** Label "Window, residues", a range input and a number input sharing one value, one line. Range 1 to the smaller of `limits.window` and the sequence length; step 1. The slider is named "Window, residues, slider"; the thumb is 28px, the row 44px. If the sequence becomes shorter than the window, the window drops to the length and the status says "Window set to 12." The number field accepts typing; anything outside the range or not a whole number shows "Enter a whole number from 1 to 100." under it (the real maximum), keeps the old results and does not update. The sentence no longer holds a window phrase.
+**Window size.** Whole numbers from 1 to `limits.window`. If the sequence is shorter than the window, the window drops to its length and a line under the bar says "Window set to 12." Anything outside the range shows "Enter a whole number from 1 to 100." (the real maximum), keeps the old results and does not update.
 
 **Updating.** After any change, wait, then start a request; a newer change cancels the older request and its wait.
 
 | Change | Wait |
 |---|---|
 | Typing in the box, window 4 or more | 400ms after the last key |
-| Window slider or number, window 4 or more | 300ms after the last change |
+| Window size, window 4 or more | 300ms after the last change |
 | Any of the above while the window is 1 to 3 | 1,000ms after the last change |
 | Paste, drop, chosen file, Enter, a filter applied in a dialog or removed with ×, a residue or window picked | none |
 
@@ -239,31 +250,21 @@ Windows of 1 to 3 read the most fragments, so they wait until the user has stopp
 
 ### Status line
 
-A reserved 36px line at the foot of the band's right column, so nothing moves. It is white, 14/20, and is empty at rest. It reads "Waiting" during a wait, "Updating" while a request runs, and after a failure the server's message with a `Try again` button (`role="alert"`). It is the only text that announces busy state; the screen-reader status also says, when a request ends, "313 matches in 12 windows". Do not announce while typing.
+The busy word has its own place in the sequence box: "Waiting" during a wait, "Updating" while a request runs, empty at rest. Anything longer goes on a white line under the bar, 14/20: "Window set to 12.", or after a failure the server's message with `Try again` (`role="alert"`). The screen-reader status also says, when a request ends, "313 matches in 12 windows". Do not announce while typing.
 
-### Filter sentence
+### Filters in use
 
-Values are real `<button>`s inside a paragraph: weight 600, 2px `--ac` underline, 28px tall including the underline, on 34px lines. Each has an accessible name with its field, such as "Resolution, up to 2.5 Å".
+`Filters` opens the dialog, and reads "Filters, 2" when two are set. Under the bar, only the filters that differ from their defaults are listed. With none set there is no text. Defaults ("any method", "first conformation") appear only inside Filters.
 
-| Phrase | Set | Not set |
-|---|---|---|
-| Date | Entries released before **2022-05-01**, (or "deposited before") | Entries released **on any date**, |
-| Method | by **X-ray**, / by **X-ray or electron microscopy**, / by **3 methods**, | by **any method**, |
-| Resolution | resolution up to **2.5 Å**, | **any resolution**, |
-| Organism | from **Homo sapiens**, / from **3 organisms**, | from **any organism**, |
-| Redundancy | one chain per **90%** cluster, | **every chain**, |
-| Conformation | **major** conformation, / **all** conformations, | **first** conformation, |
-| Targets | **3 targets excluded at 30%**. | **no targets excluded**. |
+Each filter is a phrase, sans 16/28, 12px apart, without commas or a full stop: words, the value as a real `<button>` (weight 600, 2px white underline), then a `×` Remove button. Each value has an accessible name with its field, such as "Resolution: 2.5 Å". Clicking it opens that one editor.
 
-The window is not in the sentence; it has its own control. These seven always show, in this order, and the sentence starts "Entries". Other filters are inserted before the targets phrase only when set: R-free up to **0.25**; only **12 entries**; **5 entries excluded** (add "and their 90% clusters" when `exclude_identity` is set); UniProt **P69905**; B-factor up to **60**; occupancy from **0.5**; **first model** only; **modified residues excluded**.
+Phrases, in this order: Released before **2022-05-01** (or "Deposited before"); By **X-ray**; Resolution up to **2.5 Å**; From **Homo sapiens**; One chain per **90% cluster**; **Major conformation** or **All conformations**; R-free up to **0.25**; Only **12 entries**; **5 entries excluded**; UniProt **P69905**; B-factor up to **60**; Occupancy from **0.5**; **First model only**; **Modified residues excluded**; **Chains similar to 3 sequences excluded at 30%**; With their **90% clusters**.
 
-**Removing a filter.** Every phrase that differs from its default (the "Set" column, except the always-present conformation default) is followed by a `×` Remove button with the name "Remove resolution filter" (field name in lower case). It resets that field to its default at once, with no wait and no confirmation. Removing targets clears the uploaded set. The phrase goes back to its "Not set" form. Focus: if that phrase is still in the sentence, to its value button; if it disappeared (an optional filter), to the next value button, or to `All filters` when none follows. The `×` is not a tab stop of its own beyond normal order: it follows its value in the tab order. There is no separate tag row and no "Clear all" beside the sentence; `Clear all` lives in All filters.
+**Removing a filter.** `×` is named "Remove Resolution filter". It resets that field at once, with no confirmation. Removing similar chains clears the uploaded set. Focus goes to the next value button, or the one before it, or to `Filters` when none is left.
 
 **Count change.** After every change from a dialog or from `×`, the matches count in the residue details shows the old and the new figure, for example `2,337 → 29`, and the screen-reader status says "Matches changed from 2,337 to 29." See Residue details.
 
-After the full stop come two default buttons: `All filters` and `Copy`.
-
-- `Copy` has the accessible name "Copy filter sentence". It writes the sentence as plain text, with the window phrase first ("Windows of 7 residues, in entries released…"), every method, organism and ID list written out, followed by "PDBMine release {release}." The label becomes "Copied" for 2 seconds, and the status region says the same. If the clipboard is refused, select the sentence text instead.
+- `Copy as text`, at the foot of the Filters dialog, writes every setting as a sentence, defaults included, with the window first ("Windows of 7 residues, in entries released…"), every method, organism and ID list written out, followed by "PDBMine release {release}." The label becomes "Copied" for 2 seconds, and the status region says the same.
 - Map method names for display (`X-RAY DIFFRACTION` to X-ray, `ELECTRON MICROSCOPY` to electron microscopy, `SOLUTION NMR` to solution NMR). Show any other method as the API gives it, in lower case with NMR kept in capitals. Always send the API's own string.
 
 ### Filter editors
@@ -277,60 +278,48 @@ Apply runs the update at once. Enter applies.
 
 | Editor | Control |
 |---|---|
-| Date | presets, date input, then radios Release (default) and Deposition |
+| Date | date input, then radios Release (default) and Deposition |
 | Method | checkboxes from `/info` `options.methods` |
 | Resolution, R-free, B-factor, occupancy | number with unit; `inputmode="decimal"` |
 | Organism | name search; one or more |
 | Redundancy | radios: every chain, then `options.identity_levels` |
 | Conformation | radios: First, Major (highest occupancy), All |
-| Targets | see Target upload |
-
-**Date presets.** Above the date input, toggle buttons (wrapping; 44px on phones), "Before CASP13" to "Before CASP17". Pressing one sets the date field to that CASP season's first target-release date; it is shown pressed while the date field equals it, and editing the date by hand unpresses it. The sentence shows the date, not the label.
-
-| Preset | First targets released |
-|---|---|
-| CASP13 | 2018-05-01 |
-| CASP14 | 2020-05-18 |
-| CASP15 | 2022-05-02 |
-| CASP16 | 2024-05-01 |
-| CASP17 | 2026-04-27 (first week, April 27 to May 1) |
-
-From the timetables on predictioncenter.org. Entries of that day and later are left out.
+| Similar chains | see Similar chains |
 
 Organisms are found by name, common name or taxonomy ID through `/organisms`; each hit shows its taxonomy ID and chain count.
 
-### All filters
+### Filters dialog
 
-The same dialog, holding every filter except the window: 640px wide and centered on desktop, full screen on phones. Two columns above 700px, one below. Groups separated by a 1px rule with 14/20 600 headings: Entries (date, method, resolution, R-free, include IDs, exclude IDs, cluster identity for excluded entries), Chains (organism, UniProt, redundancy, targets), Residues (conformations, models, B-factor, occupancy, modified residues). `Apply` and `Clear all` stay at the bottom, always visible. Clear all restores the API defaults.
+The same dialog, holding every filter except the window: 640px wide and centered on desktop, full screen on phones. Two columns above 700px, one below. Groups separated by a 1px rule with 14/20 600 headings: Entries (date, method, resolution, R-free, include IDs, exclude IDs, cluster identity for excluded entries), Chains (organism, UniProt, redundancy, similar chains), Residues (conformations, models, B-factor, occupancy, modified residues). `Apply`, `Clear all` and `Copy as text` stay at the bottom, always visible. Clear all restores the API defaults.
 
-### Sequence
+### Landscape
 
-Above the strip, one key line: "Bars: matches per window, most 313" at the left, then the structure key at the right: three swatches of the structure band (see below) each with its word, "Helix", "Strand", "Other". On phones the key wraps to two lines. The 313 is the largest bar's count.
+Heading "Backbone angles along the sequence", with a reserved mono 13/20 readout at its right (below it on phones). Then one key line: Helix, Strand, Other; "Density 0", an 80 x 12 color bar, "residue maximum"; a `--bi` bar and "Matches per window".
 
-Lines of buttons in groups of 10 with a 10px gap, first position of each line in the left column. Each cell is, top to bottom: the letter (28px), the structure band (6px), a 2px gap, and the bar (up to 15px).
+Every residue is a column. Top to bottom:
 
-- **A bar counts the matches of the window that starts at that residue.** Height is linear, 15px at the largest count in the sequence, 1px at least when the count is above zero, no bar at zero. The last `window - 1` residues start no window and have no bar.
-- **The structure band** shows the most common structure at that residue, across every match of every window that covers it. It is 6px high and the full cell width, minus 2px each side. Three patterns, so color is never the only cue: helix is a solid `--he` band; strand is `--st` with 45-degree stripes (2px on, 2px off); other is `--ot`, a 2px line centered in the band. Residues with no assigned structure have no band. Patterns are CSS classes using `repeating-linear-gradient`; they are not inline styles.
-- The selected window has a `--sel` background across all its residues. The selected residue's letter is white on `--ac`.
-- **A pinned residue** (see Plots) has a 2px `--tx` outline inside its letter cell, and its accessible name ends ", pinned".
-- only the bar at the selected window's start is `--ac`. Bars elsewhere in the window keep the normal color.
-- normal bars are `--bi`, not `#B9B9B3`, which is 1.97:1 on white and fails the 3:1 needed for graphics.
+| Track | Height | Shows |
+|---|---|---|
+| Position | 16 | 1 and every tenth, mono 13 `--mu` |
+| Letter | 28 | a button, mono 16 (13 when columns are under 14px) |
+| Structure | 24, 16 on phones | shares of helix (`--he`), strand (`--st`, striped) and other (`#D9D9D9`), stacked from the top |
+| φ, then ψ | 150 each; 112 when the window is under 960px high; 110 on phones | how often each angle occurs, −180 at the bottom to 180 at the top, with a line at 0 |
+| Matches | 24 | the window that starts at this residue, linear, with 0 and the maximum beside it |
 
-```css
-.u i    { display: block; background: var(--bi); }
-.inw    { background: var(--sel); }
-.w0 .u i { background: var(--ac); }     /* w0 = first residue of the selected window */
-.on .l  { background: var(--ac); color: var(--on-ac); }
-.ss-h   { background: var(--he); }
-.ss-e   { background: repeating-linear-gradient(135deg, var(--st) 0 2px, transparent 2px 4px); }
-.ss-o   { background: linear-gradient(var(--ot), var(--ot)) center / 100% 2px no-repeat; }
-```
+- **Data:** `/structure` with `angles: ["phi", "psi"]`: counts in 5° bins over every window that covers the residue, for matches that have both angles. The landscape always shows φ and ψ and all windows, whatever the plot below shows.
+- **Density:** the counts smoothed around the circle with the plot's smoothing value; as counted under 30 matches. Each column is scaled to its own maximum, so columns compare in shape and not in amount. Values under 3% are white; the rest run through `#FFFFFF #F8DDD2 #E8968F #CC2E40 #73000A` at the power 0.7.
+- **φ and ψ are separate here.** Two bands in each do not say which belong together; the Ramachandran plot does. Never pair the two peaks of a column as one conformation.
+- **Marks:** the selected column has a 2px `--ac` outline with a white casing and its letter is white on `--ac`; a pinned one has a dashed `--tx` outline and an outlined letter. The selected window has `--sel` behind its letters, and its bar is `--ac`.
+- **Width:** a column is the space divided by the residues, at most 26px and at least 12 (14 on phones), or a tenth less where that avoids scrolling. Past that the landscape scrolls sideways; the angle axis stays. Above it then appears an overview of the whole sequence, 40px high, with a `--tx` box around the part in view (click or drag to move), and a "Residue" field with `Go`. Selecting scrolls only when the residue is out of view.
+- **Drawing:** one canvas, as wide as the view, redrawn on scroll: a long sequence is wider than a canvas can be. The letters are real buttons; the canvases are `aria-hidden`.
 
-Each button is named "Gly 10, helix, window 10, 313 matches" (without the window part for the last residues, without the structure word when none), with `aria-pressed` on the selected one.
+**Pointing:** letters and columns are one target. Hovering previews the residue's plot and reads out what is under the pointer: "Gly 35, φ 75 to 80: 5,120", "Window 35: 5,483 matches", or the structure shares. Clicking or tapping selects; a tap leaves its readout.
 
-**Keyboard:** the sequence is one tab stop. Left and Right move one residue, Up and Down one line, Home and End to the ends of the line; Enter or Space selects. Use roving `tabindex`. Moving focus previews that residue's plot (see Preview); Enter selects.
+**Keyboard:** the letters are one tab stop (roving `tabindex`). Left and Right move one residue, Page Up and Page Down ten, Home and End to the ends; Enter or Space selects. Focus previews, and reads out the two peaks.
 
-**Target size:** cells are 17 or 15px wide, under the 24px minimum. The 44px Previous and Next buttons do the same job, which satisfies WCAG 2.5.8 by the equivalent-control exception. They must therefore exist at every width.
+Each button is named "Gly 10, helix 0%, strand 1%, other 99%, φ peak 85 to 90, ψ peak 0 to 5, window 10, 5,960 matches" (without the window part for the last residues, "no φ, ψ values" when there are none), with `aria-pressed` on the selected one.
+
+**Target size:** columns are under the 24px minimum. The 44px Previous and Next buttons do the same job, which satisfies WCAG 2.5.8 by the equivalent-control exception. They must therefore exist at every width.
 
 ### Selection
 
@@ -344,15 +333,15 @@ State is a residue, a window, and whether all windows are pooled.
 
 ### Window control
 
-`All windows`, then one button per window covering the residue: number in sans, fragment in mono. For windows of up to 12 residues use buttons. For longer ones use the `All windows` button and a native `<select>` labeled "Window" with entries like "12  AKYVCKICGYIY…".
+Directly under the residue name, because the numbers below depend on it. Under the label "Window": `All windows`, then one button per window covering the residue: number in sans, fragment in mono, with the selected residue's letter bold and white on `--ac` as in the landscape (`--ac` on white in the pressed button). For windows of up to 7 residues use buttons. For longer ones use the `All windows` button and a native `<select>` labeled "Window" with entries like "30  …IPPDQ[Q]RL", the letters near the residue and the residue in brackets.
 
 ### Plots
 
-One plot component draws the selected residue, the optional pinned residue and the strip preview. Each plot is a title row, a `<canvas>` with a 1px `--bi` frame, axis labels in HTML, a legend line, and a reserved 20px readout line.
+One plot component draws the selected residue, the optional pinned residue and the landscape preview. Each plot is a title row, a `<canvas>` with a 1px `--bi` frame, axis labels in HTML, a legend line, and a reserved 20px readout line.
 
-**Title row.** Serif 19/26 residue name ("Gly 10"), then mono 13/16 "all windows" or "window 10", then "1,231 matches", wrapping on narrow screens. At the right, a `Pin` toggle (`aria-pressed`, named "Pin Gly 10") on the selected plot, or a default `Unpin` button (named "Unpin Gly 10") on the pinned plot. The title keeps the plot self-labelled when the large residue name has scrolled away.
+**Title.** One serif 24/30 heading, "Ramachandran plot", with `Pin to compare` at its right (`aria-pressed`, named "Pin to compare, Gly 10"). For any other pair of angles it names them: "χ1 and χ2 plot". Under it each plot has one mono 13/16 line, "Gly 10, all windows" or "Gly 10, window 7". The matches count is added only for a preview or a pinned pair, where the tallies do not give it. A pinned plot has `PNG` and `Unpin` (named "Unpin Gly 10") on that line.
 
-**Controls**, shared by both plots, in rows below the plots (below the pinned pair when there are two): the "x" and "y" selects (options from `options.angles`, defaults φ and ψ; labels, readout and accessible name follow the choice); `Density` and `Counts` as two toggle buttons; "Smoothing" as a range input, 5 to 30, step 1, default 9, followed by its value in mono, "9°"; the `Select area` toggle; `PNG`. In the Counts view the smoothing control is hidden but its row keeps its height. If `with_angles` is lower than `matches`, add "with both angles" count next to the matches count.
+**Toolbar**, below the plot or the pinned pair: `Density` and `Counts` as two toggle buttons, `Select area` (touch screens only), `PNG`, `Plot options`. **Plot options** opens the "x" and "y" selects (options from `options.angles`, defaults φ and ψ; title, readout and accessible name follow the choice) and "Smoothing", a range input, 5 to 30, step 1, default 9, followed by its value in mono, "9°". In the Counts view the smoothing control is hidden but its row keeps its height. If `with_angles` is lower than `matches`, add a "with both angles" count next to the matches count.
 
 **Views.** Both views read the same data, and both work for every pair in `options.angles`, including ω and χ1 to χ4: every axis runs −180 to 180 and is periodic.
 
@@ -382,25 +371,29 @@ The 5° squares: 72 x 72 bins, whole-pixel bins, drawn at `devicePixelRatio`. `c
 
 #### Selecting an area
 
-A rectangle on the plot narrows the matches table, the tallies, the structure bar and the exports to matches whose angles for the selected residue lie inside it. The plot itself keeps showing every match.
+A rectangle on the plot narrows the matches table, the numbers in the residue region and the exports to matches whose angles for the selected residue lie inside it. The plot itself keeps showing every match.
 
 - **Mouse and pen:** press on the plot, drag, release. The pointer is captured, so the drag continues outside the plot. Under 4px of movement is a click, not a selection. The rectangle snaps to the 5° bins, covering the first and last bin touched.
 - **Crossing ±180°:** drag past an edge and keep going: the pointer position wraps (up to one plot width past the edge). The rectangle is the arc traversed in the direction of the drag, at most 360° on each axis. It is drawn in two or four pieces when it crosses. A selection is stored as lo and hi per axis running east; hi below lo means it crosses ±180°.
-- **Touch:** `Select area` pressed makes a drag on the plot draw the rectangle instead of scrolling (and may be dragged off an edge to cross it). Not pressed, a drag scrolls the page. The button is 44px on phones.
+- **Double-click** (mouse) anywhere on the plot clears the selection.
+- **Touch:** `Select area`, shown only where there is a touch screen, pressed makes a drag on the plot draw the rectangle instead of scrolling (and may be dragged off an edge to cross it). Not pressed, a drag scrolls the page. The button is 44px on phones.
 - **Keyboard:** on the focused plot, Enter sets one corner at the cursor; arrows move the opposite corner and the rectangle follows, wrapping at the edges; Enter again applies; Escape cancels the draft, and Escape with no draft clears the selection. The readout says the draft's extent.
 - **Drawn as** a 2px `--ac` line with 2px white casing, no fill. While a drag is in progress the matches do not update; they update on release or on the applying Enter.
-- **Selection line** (reserved 34px under the readout): mono 13/16 "φ −90 to −30, ψ −70 to −10" and a default `Clear selection` button. Empty when there is none.
+- **Degree fields** (last in the plot column, only while an area is being drawn or is selected; they follow the drag): "φ [−150] to [−25]" and under it "ψ [70] to [175]", named "φ from, degrees" and so on after the plotted angles, then `Clear selection`. Typing applies on Enter or on leaving the group. 64 x 34px, mono, 44px high on phones; text fields, because number keypads on iPhones lack a minus.
+  - Typed values are used exactly, to 0.01°; only dragging snaps to 5°.
+  - One angle alone is enough: the other becomes −180 to 180. A second number below the first crosses ±180°. All four empty clears the selection, and the focus goes to the plot.
+  - "Enter a number from −180 to 180." or "The two ends must differ." stands under the fields, and the old selection stays. Escape puts back the values in use.
 - **Kept** when the residue, window, filters or window size change; **cleared** when the sequence changes or either angle select changes. It is not drawn on a pinned plot or a preview.
-- **Address:** `box=−90,−30,−70,−10` as lo and hi of x then of y, in whole degrees. Shared URLs restore it.
-- **In the details:** the matches tally reads "312 of 1,231 matches"; the structure bar, DSSP table and tallies of chains and entries describe the 312. The matches heading and pager count the 312. An empty selection: "No matches in the selection." with `Clear selection`. The exports' scope select reads "Window 7, in selection" and "All windows, in selection". No count change arrow is shown while a selection is active.
+- **Address:** `box=−90,−30,−70,−10` as lo and hi of x then of y, in degrees. Shared URLs restore it.
+- **In the details:** Matches reads "312 of 1,231"; chains, entries, the structure shares and the DSSP table describe the 312. The matches heading and pager count the 312. An empty selection: "No matches in the selection." with `Clear selection`. The exports' scope select reads "Windows covering Gly 10, in selection" and "Window 7, in selection". No count change arrow is shown while a selection is active.
 
 #### Pinning and comparing
 
-`Pin` pins the selected residue and its window mode. Selecting another residue then shows two plots, the pinned one first (left, or above on phones), each with its own title row and legend; the main controls apply to both. They have independent scales and independent regions, since each describes its own residue. The pinned plot has no selection, readout marker or hover marker. `Unpin` removes it and returns to one plot. The `Pin` toggle on the selected plot is pressed when the selected residue and window equal the pinned ones; then there is one plot. A pinned residue shows its marker in the strip. Address: `pin=23` (1-based), and `pinw=21` when it is one window; absent means all windows.
+`Pin to compare` pins the selected residue and its window mode. Selecting another residue then shows two plots, the pinned one first (left, or above on phones), each with its own title row and legend; the main controls apply to both. They have independent scales and independent regions, since each describes its own residue. The pinned plot has no selection, readout marker or hover marker. `Unpin` removes it and returns to one plot. The `Pin to compare` toggle is pressed when the selected residue and window equal the pinned ones; then there is one plot. A pinned residue shows its marker in the landscape. Address: `pin=23` (1-based), and `pinw=21` when it is one window; absent means all windows.
 
 #### Preview
 
-Hovering a residue in the strip, or moving keyboard focus onto one, previews its plot in the main plot position. The title row reads "Preview Gly 12" (the word is the cue, not color); the pin toggle is disabled; the hover marker and selection rectangle are hidden; the details, tallies and matches do not change. The preview uses the window rule of a click. Use the cached data at once if there is any; otherwise start the request after the pointer or focus has rested 150ms, so a sweep across the strip sends nothing, and abort it on leave. Leaving the strip restores the selected plot. Touch has no preview: a tap selects, which is the equivalent.
+Hovering a residue in the landscape, or moving keyboard focus onto one, previews its plot in the main plot position. The line above the plot reads "Preview Gly 12, all windows, 29,501 matches" (the word is the cue, not color); the pin toggle is disabled; the hover marker and selection rectangle are hidden; the details, tallies and matches do not change. The preview uses the window rule of a click. Use the cached data at once if there is any; otherwise start the request after the pointer or focus has rested 150ms, so a sweep across the landscape sends nothing, and abort it on leave. Leaving the landscape restores the selected plot. Touch has no preview: a tap selects, which is the equivalent.
 
 #### Linked hover from the matches
 
@@ -408,25 +401,28 @@ Hovering or focusing a matches row, or tapping one (see Matches), marks that mat
 
 ### Residue details
 
-The counts, and beside them the structure bar, its key and the DSSP table. The residue name row (Previous, "Gly 10", Next, 14px apart) and the window control are in the picker above.
+Previous, "Gly 10" (`h2`) and Next, 16px apart; the window control; then one row per number, 14/20 with a 1px `--bd` rule: name left, value right in mono. Then `DSSP codes`, which opens the DSSP table.
 
-- Counts: matches always. Chains and entries only for a single window, since the API cannot count them across pooled windows.
-- **Count change:** after a filter changes, the matches count reads `2,337 → 29` in its usual count style (the same number is not repeated). It holds until anything else changes: a residue, window, mode, selection, sequence, window size or another filter replaces it. If the earlier figure is not for the same residue and mode, show the plain number.
-- Structure bar: 16px tall, full width, in the order helix, strand, other. Key below it with 10px squares and whole percentages. The key squares use the same three patterns as the strip band.
+- **Density peak φ, ψ:** the top of the smoothed density in the plot, in whole degrees. It follows the smoothing and the plotted angles. An en dash under 30 matches; left out while an area is selected. It is a peak of a density, so do not call it "most likely".
+- **Matches** always. **Chains** and **Entries** only for a single window or an area, since the API cannot count them across pooled windows. **With both angles** when that is fewer than the matches.
+- **Distinct proteins (90% clusters)** always: how many proteins the matches come from when chains at least 90% identical count once. It stands beside Matches because the PDB holds many copies of the same protein; every copy is counted by default, as in PDBMine 1.
+- **Helix, Strand, Other:** whole percentages, with the landscape's swatches. Left out when there are no matches.
+- **Count change:** after a filter changes, the matches count reads `2,337 → 29` (the same number is not repeated). It holds until anything else changes: a residue, window, mode, selection, sequence, window size or another filter replaces it. If the earlier figure is not for the same residue and mode, show the plain number.
 - DSSP table: letter, name, count, largest first: H α helix, G 3₁₀ helix, I π helix, P PPII helix, E strand, B bridge, T turn, S bend, - none. Add "not assigned" when `ss_missing` is above zero.
 - Unknown residues are "X 10". Previous is disabled at the first residue, Next at the last.
 
 ### Matches
 
-Columns: Entry, Chain, Organism, Resolution, Position, φ, ψ, Structure. Rows have 9px vertical padding and a 1px `--bd` rule. Entry links to the protein page, on that chain.
+Columns: Entry (with its chain, "10RT A"), Organism, Å (resolution), Position, φ, ψ, DSSP. Rows have 7px vertical padding and a 1px `--bd` rule. Entry links to the protein page, on that chain.
 
-- φ and ψ show the selected residue only, with headers "φ at 10" and "ψ at 10" (the full-width list of every residue's angles is gone, since the column is 560px). When the plotted pair is not φ and ψ, the table still shows φ and ψ.
+- φ and ψ show the selected residue only, with headers "φ at 10" and "ψ at 10". When the plotted pair is not φ and ψ, the table still shows φ and ψ.
 - Resolution is an en dash when missing.
 - Organism wraps. If the stored name is all capitals, show it in sentence case, leaving anything in parentheses as stored.
 - Below 701px each match is a block: entry, chain and resolution, then organism, then position and structure, then φ and ψ.
-- 50 per page. Pager: `Previous`, "51–100 of 313", `Next`. The API cannot sort, so headers are plain text without arrows.
-- Heading: "TLTG, window 7". For fragments over 24 residues show the first 12, an ellipsis and the last 6; the full fragment is in the sequence above.
-- A select, "Window 7" or "All windows", then `CSV`, `Parquet` and `v1 format` (the tar of PDBMine 1). All three follow the filters and the selection.
+- 10 per page. Pager, under the table: `Previous`, "11–20 of 313", `Next`. The API cannot sort, so headers are plain text without arrows.
+- Heading: "Matches", then "TLTG, window 7" in mono beside it. For fragments over 24 residues show the first 12, an ellipsis and the last 6; the full fragment is in the landscape above.
+- A Model column appears when a match is not from model 1, a Conformation column when all conformations are searched. With either, the table may scroll sideways in its own box.
+- `Export` opens a select, "Whole sequence, 47 windows" (first, as in PDBMine 1) or "Window 7", then `CSV`, `Parquet` and `v1 format` (the tar of PDBMine 1). All three follow the filters and the selection.
 
 **Row marking.**
 
@@ -439,48 +435,44 @@ Columns: Entry, Chain, Organism, Resolution, Position, φ, ψ, Structure. Rows h
 
 Every status is text in place, with no spinner, shimmer or progress bar. Set `aria-busy` on the region that is loading and announce through the one `role="status"` element. Errors use `role="alert"`.
 
-**Old results stay.** On any update, the previous results stay visible and readable, `aria-busy="true"`, with the dashed rule on each region that is being replaced and "Updating" in the status line. Do not dim or cover them. When the answer arrives, replace in place; the plot cross-fades. Replace the whole page content only for the first load, or for a new sequence whose strip has a different length. Nothing under a busy region changes size; it is reserved or replaced with equal size.
+**Old results stay.** On any update, the previous results stay visible and readable, `aria-busy="true"`, with the dashed rule on each region that is being replaced and "Updating" in the status line. Do not dim or cover them. When the answer arrives, replace in place; the plot cross-fades. Replace the whole page content only for the first load, or for a new sequence of a different length. Nothing under a busy region changes size; it is reserved or replaced with equal size.
 
 | State | What shows |
 |---|---|
-| Start | The input block holding the ubiquitin example (`MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG`), window 5, default filters, and the real results for it: strip, plot, details, matches. Nothing else, and no label calls it an example. The address is `#/`. `/info` supplies the limits. |
+| Start | The query bar holding the ubiquitin example (`MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG`), window 5, default filters, and the real results for it. Nothing else, and no label calls it an example. The address is `#/`. `/info` supplies the limits. |
 | Waiting, Updating | As above. A filter, window or sequence change; "Waiting" while the debounce runs, "Updating" while the request runs. |
 | Loading a residue, a window, a page, a preview or an export | The same: old content stays, the section's rule is dashed, "Updating" in the status line. A pager shows "Loading" after 300ms, in place. |
-| No matches in this window | The matches section says "No matches for TLTG with these filters." Counts read 0, the plot is an empty frame, structure bar and DSSP table are left out. The other windows stay selectable. |
-| No matches at all | Below the strip: "No matches in any window." The plot and matches sections are left out. |
+| No matches in this window | The matches section says "No matches for TLTG with these filters.", or "No matches for TLTG." when none is set. Counts read 0, the plot is an empty frame, the structure rows and the DSSP table are left out. The other windows stay selectable. |
+| No matches at all | The letters, then "No matches in any window." The tracks and the three regions are left out. |
 | No angles | The empty frame, with "No values for these angles" in the readout line. |
 | Invalid sequence | Under the box: "The sequence may only contain letters. Found 7 at position 12." Shown when the wait ends. Whitespace, line breaks and a FASTA header line are removed silently. Old results stay; the address keeps the last valid query. |
 | Empty, too long, or shorter than the window | "Enter a sequence." (on Enter or blur only) / "3,412 residues; the limit is 3,000." Shorter than the window cannot happen: the window drops to the length. |
-| Window out of range | Under the window: "Enter a whole number from 1 to 100." Old results stay. |
-| Too many fragments | "This would read 41,200,000 fragments; use a longer window." under the window size. Old results stay, marked stale (below). |
+| Window out of range | In the window size's box: "Enter a whole number from 1 to 100." Old results stay. |
+| Too many fragments | "This would read 41,200,000 fragments; use a longer window." in the window size's box. Old results stay, marked stale (below). |
 | PDB ID not found | The server's message under the box. Old results stay. |
-| File problems | The messages above, under the box. Old results stay. |
+| File problems | The messages above, on the line under the bar. The sequence in the field is still good and is not marked. Old results stay. |
 | Export too large | The server's message beside the export buttons. |
 | Request failed: busy (503), server error (500), no connection | In the status line, the message and `Try again`. See below. |
-| Targets expired, or release changed | In the status line, the server's message and `Upload again`, which opens the targets editor. |
-| Start page cannot load | The same message and `Try again` in place of the results; the input block stays. |
+| Uploaded sequences expired, or release changed | In the status line, the server's message and `Upload again`, which opens that editor. |
+| Start page cannot load | The same message and `Try again` in place of the results; the query bar stays. |
 
 Server errors arrive as `{"error": "..."}`. Show that text with a capital and a full stop.
 
 **When an update fails after results exist,** the old results stay, because the visitor asked for that, but they no longer match the controls. Mark them: the results' top rule stays dashed, and the status line reads "Showing the previous results. {message}" with `Try again`. The address keeps describing the results on screen; Try again runs the query in the controls. They are cleared the next time any update succeeds.
 
-**Long sequences.** Past 6 lines the sequence scrolls in its own region, 322px high so the seventh line shows cut off, with a 1px `--bd` line at the bottom. It is a labeled `role="region"`; moving the selection scrolls it only as far as needed. Add a "Residue" number field with a `Go` button above it. At 3,000 residues, build the buttons once and change classes; do not re-render on each selection.
+## Similar chains
 
-**Windows longer than a line.** The `--sel` background simply continues on the next lines, including windows of 100. No brackets or connectors.
-
-## Target upload
-
-In the target editor and in All filters. A textarea labeled "FASTA", a `Choose file` button that fills it, "Identity, %" (20 to 100, default 30) and "Coverage" (0.1 to 1, default 0.5), then `Upload`. Limits: 200 sequences, 10,000 residues each, 1 MB in all.
+In its own editor and in the Filters dialog. A textarea labeled "FASTA", a `Choose file` button that fills it, "Identity, %" (20 to 100, default 30) and "Coverage" (0.1 to 1, default 0.5), then `Upload`. Limits: 200 sequences, 10,000 residues each, 1 MB in all.
 
 While it runs: "Searching for similar chains", with `Upload` and `Apply` disabled. `Apply` with sequences not yet uploaded uploads them first.
 
 Result, in the same dialog:
 
 - One line: "1,204 chains in 611 entries excluded".
-- A table: target, length, entries, closest entry with its identity.
+- A table: sequence, length, entries, closest entry with its identity.
 - `Stop excluding` clears it; the dialog's `Apply` applies it.
 
-If `options.target_search` is false, the editor says "Target search is not available on this server." and has no form.
+If `options.target_search` is false, the editor says "Similarity search is not available on this server." and has no form.
 
 ## Protein page
 
@@ -496,14 +488,25 @@ For an entry:
 
 **Points, not a heatmap**, since each residue is one value. Shape and color both carry structure: helix is a filled `--he` circle, strand a filled `--st` square, other an open `--ot` diamond, each 6px. One key above the grid. Hover, tap or arrow keys give "Gly 47, φ 82, ψ 7, turn". This plot has no view toggle, smoothing, area selection, pin or preview.
 
-**Per-residue table:** Position, Author number (with insertion code), Residue, Conformation (only when present), φ, ψ, ω, χ1 to χ4, Structure, Relative accessibility, B-factor, Occupancy. Numbers are right-aligned. The header row is sticky. 100 rows per page. A jump in `seq_position` gets its own row in `--mu`: "46–52 missing". Below 1100px the table scrolls sideways in a focusable, labeled region with Position and Residue fixed; this is the only place sideways scrolling is allowed.
+**Per-residue table:** Position, Author number (with insertion code), Residue, Conformation (only when present), φ, ψ, ω, χ1 to χ4, Structure, Relative accessibility, B-factor, Occupancy. Numbers are right-aligned. The header row is sticky. 100 rows per page. A jump in `seq_position` gets its own row in `--mu`: "46–52 missing". Below 1100px the table scrolls sideways in a focusable, labeled region with Position and Residue fixed; this and the widest matches table are the only places sideways scrolling is allowed.
 
 ## API and About pages
 
-One text column, at most 720px, in body type with 24/30 section headings.
+Both use the full content width from 1160px and one column, at most 720px, below it.
 
-- **API:** a table of the v2 endpoints (method, path, purpose), one example request with its response, the limits from `/info`, a link to the interactive reference at `docs`, and v1. Code is mono 14/22 on `--sf` with 12px 16px padding and a `Copy` button, wrapping rather than scrolling on phones.
-- **About:** citation with `Copy` for text and BibTeX, database release with its counts from `/info`, software versions, source code, license, contact. Take the citation from the authors. Do not write numbers into the page.
+- **API:** the base URL with `Copy` and the link to the interactive reference at `docs`; a table of the endpoints (name linking to its section, method and path, purpose); then a section per endpoint under a 2px `--tx` rule, with its fields on the left and an example on the right. Filters have one section, after Search, since every search takes them; the other requests list only what they add. Errors and limits from `/info` come last. Nothing is sticky.
+- **Fields** are a `dl`: mono name, then type and default in `--mu`, and the meaning below. A test compares them with the fields the server accepts.
+- **Examples:** `curl`, `Python`, `R` (one choice for the whole page), `Copy`, `Run`. `Run` sends the example and shows the status, the time and the answer, with long lists cut to "… 18 more"; a refusal shows its message in `--err`. While running, the button says "Running" and keeps focus. Similar chains has no `Run`, as it starts a job. Code is mono 14/22 on `--sf`, wrapping, without syntax colors.
+- `#/api/search` goes to a section, moves focus to its heading and keeps the answers on the page.
+- **About:** one lead sentence, and three figures on the left; citation with `Copy citation` and `Copy BibTeX`, database release and counts from `/info`, sources, code, license and the issues page on the right (below on narrow screens). No database counts written into the page.
+
+### Figures on the About page
+
+Each has a 2px `--tx` rule, a heading, at most two short sentences, and the figure. They use real answers of the API for one stretch of a plant ferredoxin, change only when the reader changes them, and load one after another; a failure stays in its own figure with `Try again`.
+
+- **Windows and matches:** the query above four chains, lined up. The window is a 2px `--ac` box, dragged, stepped with ← and →, or moved with the arrow keys (`role="slider"`). Where all seven residues agree the chain gets `--sel` with `--ac` rules and the word "Match"; a residue that differs is white on `--tx`.
+- **What gets counted:** one 14px square per match, filled for a chain, open for an NMR model, in one row per 90% cluster (`cluster_90` in `/matches`), largest first. A row names every species in it, with the UniProt accession when two rows would read the same. Hover, tap or arrow keys name the entry, chain, model and species in a line that stays in view. One tab stop; ↑ and ↓ change row.
+- **From matches to density:** the search page's plot, with Smoothing from 0° (matches only) to 20°, starting at 9°. The window's residue in question is underlined in `--ac`.
 
 ## Implementation
 
@@ -511,23 +514,23 @@ One text column, at most 720px, in body type with 24/30 section headings.
 - **Path prefix:** the site runs under one such as `/PDBMine`, so every URL is relative (`web/app.js`, `v2/api/search`). Redirect the prefix without a slash to the one with it.
 - **Address:** one search page. The route and the whole query follow the `#`: `#/` is the start state; any change gives `#/?seq=…&w=7&r=10&window=6&box=…&pin=…`, plus `x`, `y`, `view=counts`, `sm=12` when they differ from φ, ψ, density and 9. `#/results?…` is accepted forever, and rewritten to `#/?…` with `replaceState`. Protein pages are `#/protein/1IRO?chain=A`. This part is never sent to the server. A PDB ID is not stored in the search address; it opens the protein page.
 - **History:** a pushed entry for a new sequence (Enter, paste, drop, chosen file, or a typing pause that produces a different valid sequence), for a filter applied in a dialog or removed with `×`, and for opening a protein. Everything else replaces the current entry: window size, residue, window, mode, selection, pin, view, smoothing and angle pair. Back therefore does not step through slider values. After Back, restore the controls and the results from the address.
-- `Search` and the wordmark in the header go to the current query on the search page (the last query when coming from another page); on the search page itself they focus the box.
+- The wordmark, and `Search` on the other pages, go to the current query on the search page (the last query when coming from another page); on the search page itself they focus the box.
 - **Requests:** one controller per kind of request (search, density, matches, preview, points); a newer one aborts the older. Cache `/density` and points responses in memory by residue, window and angles; pin, preview and the selected plot share the cache. Request only what is on screen: the server handles few heavy requests at once. Only one preview request at a time.
-- Insert all API and user text (organisms, target names, errors) with `textContent`. Never use `innerHTML`. Files read for the sequence box are text only; check size and NUL bytes before use.
-- Each page has one `h1`. On the search page it is screen-reader-only: "Search". The residue name and matches heading are `h2`. Include a skip link and `lang="en"`.
+- Insert all API and user text (organisms, sequence names, errors) with `textContent`. Never use `innerHTML`. Files read for the sequence box are text only; check size and NUL bytes before use.
+- Each page has one `h1`. On the search page it is screen-reader-only: "Search". The landscape's heading, the residue name, the plot title and "Matches" are `h2`. Include a skip link and `lang="en"`.
 - Never move focus because results updated: the user may be typing. Selecting a residue leaves focus where it is.
 - Set `document.title` to the state: "Gly 10, PDBMine".
-- In `forced-colors` mode, give selected items a 2px `Highlight` outline, and set `forced-color-adjust: none` on the structure bar, strip band, region swatches and color bar.
+- In `forced-colors` mode, give selected items a 2px `Highlight` outline, and set `forced-color-adjust: none` on the landscape, the structure swatches, region swatches and color bars.
 - Test at 1440, 768, 375 and 320px, at 200% zoom, by keyboard alone, with `prefers-reduced-motion`, and with a 3,000-residue sequence at windows of 1, 7 and 100.
 
 For interaction and accessibility detail use the `ui-ux-pro-max` skill. This file decides the look.
 
 ## Do
 
-- Put a number on screen only if it came from the API. The 50, 80 and 95% regions and the smoothing default are settings, not data.
-- Keep the sentence, the URL and the results in step at all times.
+- Put a number on screen only if it came from the API or, like the density peak, is computed from its counts. The 50, 80 and 95% regions and the smoothing default are settings, not data.
+- Keep the filters in use, the URL and the results in step at all times.
 - Use a 2px black rule to start a section, and white space inside it.
-- Below the band, keep garnet for selection, links, focus and the primary button.
+- Below the header, keep garnet for selection, links, focus, the primary button and density.
 - Give every hover readout a tap and a keyboard equivalent.
 - Leave old results on screen while new ones load.
 
@@ -538,7 +541,7 @@ For interaction and accessibility detail use the `ui-ux-pro-max` skill. This fil
 - No animation, spinners, skeletons or toasts. The one transition is the 150ms plot cross-fade, and not under reduced motion. No entrance effects.
 - No cards, shadows, rounded corners, glass effects or gradient backgrounds, purple-to-blue heroes included.
 - No centered hero with two buttons, three-column feature grid, logo strip, testimonials or pricing table.
-- No emoji or decorative icons. The arrows on Previous and Next, and the `×` that removes a filter phrase, are the only symbols used as buttons.
+- No emoji or decorative icons. The arrows on Previous and Next, `−` and `+` on the window size, and the `×` that removes a filter phrase are the only symbols used as buttons.
 - No system font or single sans for everything: the serif, sans and mono roles are fixed.
 - No stock phrases: "Supercharge", "Unlock", "Seamless", "Revolutionize", "at the speed of thought".
 - No sort arrows or entry titles until the API provides them.

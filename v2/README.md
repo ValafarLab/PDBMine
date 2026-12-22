@@ -2,8 +2,8 @@
 
 PDBMine v2 rebuilds the PDBMine database from the PDB's mmCIF archive and adds to it. Everything v1
 offers stays: k-mer queries by 1- or 3-letter codes with custom window sizes, per-protein lookup,
-the CSV results, the REST API (the `/v1` endpoints keep their request and response shapes) and
-Docker images. For the exact code described in the PDBMine paper, use the `v1.0` tag.
+the CSV results (also in v1's file layout), a REST API and Docker images. The `/v1` endpoints are gone;
+`/v2` replaces them. For the exact code described in the PDBMine paper, use the `v1.0` tag.
 
 This folder holds the v2 database builder (`builder/`). The query service and web page follow.
 
@@ -100,4 +100,4 @@ entry, and an NMR entry that broke DSSP in the v1 pipeline.
 
 ## Query service
 
-`service/` serves a release over HTTP, with v1's API and a new one. See `service/README.md`.
+`service/` serves a release over HTTP: the website and the API. See `service/README.md`.

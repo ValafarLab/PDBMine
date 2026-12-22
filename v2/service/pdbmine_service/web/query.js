@@ -91,6 +91,18 @@ const some = (l, unit, units, full, w) => full || l.length <= 2 ? and(l, w) : pl
 
 export const isSet = (q, k) => JSON.stringify(q[k]) !== JSON.stringify(DEFAULTS[k]);
 
+// Only what differs from the defaults: [words before, value, editor, field name, query keys]
+export function changes(q, allMethods) {
+  let before = "";
+  const out = [];
+  for (const [text, key, name, keys] of sentence(q, allMethods)) {
+    if (!key) { before += text; continue; }
+    if (keys?.some(k => isSet(q, k))) out.push([before.replace(/^(Entries|[,.])? */, ""), text, key, name, keys]);
+    before = "";
+  }
+  return out;
+}
+
 // [text] or [text, editor, field name, query keys behind it]. `full` writes every list out, for copying.
 export function sentence(q, allMethods, { full = false } = {}) {
   const parts = [], add = (...x) => parts.push(...x);
@@ -115,7 +127,7 @@ export function sentence(q, allMethods, { full = false } = {}) {
   if (q.models === "first") add(["first model only", "models", "Models", ["models"]], [", "]);
   if (q.exclude_modified) add(["modified residues excluded", "quality", "Modified residues", ["exclude_modified"]], [", "]);
   const t = q.targets;
-  add([!t ? "no targets excluded" : t.targets ? `${plural(t.targets.length, "target")} excluded at ${t.identity}%` : "targets excluded", "targets", "Targets", ["targets"]]);
+  add([!t ? "no similar chains excluded" : t.targets ? `chains similar to ${plural(t.targets.length, "sequence")} excluded at ${t.identity}%` : "similar chains excluded", "targets", "Similar chains", ["targets"]]);
   if (q.exclude_identity != null && (t || q.exclude_ids.length)) add([" with their "], [`${q.exclude_identity}% clusters`, "entries", "Excluded clusters", ["exclude_identity"]]);
   add(["."]);
   return parts;

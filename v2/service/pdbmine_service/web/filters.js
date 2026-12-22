@@ -1,6 +1,6 @@
 // The filter sentence and the editors behind it.
-import { getJson, h, info, methodName, num, organism, plural, problem, say } from "./ui.js";
-import { DEFAULTS, copy, isSet, methodParts, sentence } from "./query.js";
+import { copyText, getJson, h, info, methodName, num, organism, plural, problem, say } from "./ui.js";
+import { DEFAULTS, changes, copy, methodParts, sentence } from "./query.js";
 
 const IDENTITY = [100, 95, 90, 70, 50, 30];
 let uid = 0;
@@ -22,7 +22,7 @@ const list = (d, key, label, tidy = x => x.toUpperCase()) => field(label, h("tex
 // key -> [title, function(draft, info) -> elements]
 export const EDITORS = {
   date: ["Date", d => [
-    ...before(d),
+    field("Before", h("input", { type: "date", value: d.before, oninput: e => { d.before = e.target.value; } })),
     choice(d, "date_field", "Date used", [["release", "Release"], ["deposition", "Deposition"]])]],
   method: ["Method", (d, i) => {
     const all = i.options.methods, on = new Set(d.methods);
@@ -44,18 +44,8 @@ export const EDITORS = {
   uniprot: ["UniProt", d => [list(d, "uniprot", "Accessions")]],
   entries: ["Entries", d => [list(d, "include_ids", "Only these PDB IDs"), list(d, "exclude_ids", "Exclude these PDB IDs"),
     choice(d, "exclude_identity", "Also exclude chains similar to those excluded", [[null, "No"], ...IDENTITY.map(x => [x, `${x}% identity`])])]],
-  targets: ["Targets to exclude", (d, i) => [targetPicker(d, i)]],
+  targets: ["Exclude similar chains", (d, i) => [targetPicker(d, i)]],
 };
-
-// First target released, predictioncenter.org. Entries of that day and later are left out.
-const CASP = [["CASP13", "2018-05-01"], ["CASP14", "2020-05-18"], ["CASP15", "2022-05-02"], ["CASP16", "2024-05-01"], ["CASP17", "2026-04-27"]];
-function before(d) {
-  const input = h("input", { type: "date", value: d.before, oninput: e => { d.before = e.target.value; show(); } });
-  const buttons = CASP.map(([name, day]) => h("button", { type: "button", class: "toggle", onclick: () => { d.before = input.value = d.before === day ? "" : day; show(); } }, `Before ${name}`));
-  const show = () => buttons.forEach((b, k) => b.setAttribute("aria-pressed", String(d.before === CASP[k][1])));
-  show();
-  return [h("div", { class: "presets", role: "group", "aria-label": "CASP seasons" }, buttons), field("Before", input)];
-}
 
 function organismPicker(d) {
   const box = h("div", {}), hits = h("ul", { class: "hits" }), chosen = h("ul", { class: "chosen" });
@@ -87,13 +77,13 @@ function organismPicker(d) {
 }
 
 function targetPicker(d, i) {
-  if (!i.options.target_search) return h("p", {}, "Target search is not available on this server.");
+  if (!i.options.target_search) return h("p", {}, "Similarity search is not available on this server.");
   const out = h("div", { "aria-live": "polite" });
-  const text = h("textarea", { rows: 6, class: "mono", spellcheck: "false", placeholder: ">T1104\nQLEDSEVEAVAKG…" });
+  const text = h("textarea", { rows: 6, class: "mono", spellcheck: "false", placeholder: ">my protein\nMQIFVKTLTGKTI…" });
   const file = h("input", { type: "file", accept: ".fa,.fasta,.faa,.txt,.seq", onchange: async () => { if (file.files[0]) text.value = await file.files[0].text(); } });
   const identity = h("input", { type: "number", min: 20, max: 100, value: 30, step: 1 });
   const coverage = h("input", { type: "number", min: 0.1, max: 1, value: 0.5, step: "any" });
-  // Apply waits for this, so a pasted target is never dropped
+  // Apply waits for this, so a pasted sequence is never dropped
   let sent = "";
   async function upload() {
     if (!identity.reportValidity() || !coverage.reportValidity()) return false;
@@ -117,7 +107,7 @@ function targetPicker(d, i) {
     if (!t) return out.replaceChildren();
     out.replaceChildren(
       h("p", {}, t.targets ? `${plural(t.excluded_chains, "chain")} in ${plural(t.excluded_entries, "entry", "entries")} excluded, at ${t.identity}% identity or more` : "Similar chains excluded"),
-      t.targets ? h("table", {}, h("thead", {}, h("tr", {}, ["Target", "Length", "Entries", "Closest"].map(x => h("th", { scope: "col" }, x)))),
+      t.targets ? h("table", {}, h("thead", {}, h("tr", {}, ["Sequence", "Length", "Entries", "Closest"].map(x => h("th", { scope: "col" }, x)))),
         h("tbody", {}, t.targets.map(x => h("tr", {}, h("td", {}, x.name), h("td", { class: "mono" }, num(x.length)), h("td", { class: "mono" }, num(x.entries)),
           h("td", { class: "mono" }, x.closest[0] ? `${x.closest[0].entry} ${Math.round(x.closest[0].identity)}%` : "–"))))) : null);
     out.scrollIntoView({ block: "nearest" });
@@ -153,14 +143,15 @@ export async function openEditor(keys, q, done, anchor) {
     close();
     done(draft);
   } },
-    h("div", { class: "head" }, h("h2", { id }, all ? "All filters" : EDITORS[keys[0]][0]), h("button", { type: "button", class: "btn", onclick: close }, "Close")),
+    h("div", { class: "head" }, h("h2", { id }, all ? "Filters" : EDITORS[keys[0]][0]), h("button", { type: "button", class: "btn", onclick: close }, "Close")),
     body,
     h("div", { class: "foot" }, apply,
       h("button", { type: "button", class: "btn", onclick: () => {
         const { seq, w } = draft;
         Object.assign(draft, copy(DEFAULTS), all ? { seq, w } : Object.fromEntries(Object.entries(q).filter(([k]) => !FIELDS[keys[0]].includes(k))));
         groups.replaceChildren(...build());
-      } }, all ? "Clear all" : "Clear")));
+      } }, all ? "Clear all" : "Clear"),
+      all ? h("button", { type: "button", class: "btn", "data-key": "copy", onclick: e => copyText(`${sentence(draft, i.options.methods, { full: true }).map(x => x[0]).join("")} PDBMine release ${i.release}.`, e.currentTarget) }, "Copy as text") : null));
   const dialog = h("dialog", { class: all ? "all" : "one", "aria-labelledby": id, onclose: () => {
     dialog.remove();
     const back = anchor?.isConnected ? anchor : document.querySelector(`[data-key="${CSS.escape(anchor?.dataset.key || "all")}"]`) || document.querySelector('[data-key="all"]');
@@ -180,22 +171,18 @@ const FIELDS = { date: ["before", "date_field"], method: ["methods"], resolution
   organism: ["organisms"], cluster: ["nonredundant"], conformers: ["conformers"], models: ["models"], quality: ["max_bfactor", "min_occupancy", "exclude_modified"],
   uniprot: ["uniprot"], entries: ["include_ids", "exclude_ids", "exclude_identity"], targets: ["targets"] };
 
-// The sentence with its editors. onchange(newQuery) follows an applied dialog or a removed filter.
+// The filters in use, each with its editor and a remove button. onchange(newQuery, next) follows an applied dialog or a
+// removed filter; next is then the field that takes the focus, or "" for none.
 export function filterSentence(q, i, onchange) {
-  const methods = i.options.methods, p = h("p", {}, sentence(q, methods).map(([t, key, name, keys]) => {
-    if (!key) return t;
-    const edit = h("button", { class: "edit", "data-key": "edit-" + name, "aria-haspopup": "dialog", "aria-label": `${name}: ${t}`, onclick: e => openEditor([key], q, onchange, e.currentTarget) }, t);
-    if (!keys?.some(k => isSet(q, k))) return edit;
-    return h("span", { class: "set" }, edit, h("button", { class: "remove", "aria-label": `Remove ${name} filter`, onclick: () => {
-      onchange({ ...copy(q), ...copy(Object.fromEntries(keys.map(k => [k, DEFAULTS[k]]))) }, name);
-    } }, "×"));
+  const set = changes(q, i.options.methods);
+  if (!set.length) return null;
+  const capital = t => t && t[0].toUpperCase() + t.slice(1);
+  return h("p", {}, set.map(([before, t, key, name, keys], k) => {
+    const text = before ? t : capital(t);
+    return [h("span", { class: "set" }, capital(before),
+      h("button", { class: "edit", "data-key": "edit-" + name, "aria-haspopup": "dialog", "aria-label": `${name}: ${t}`, onclick: e => openEditor([key], q, onchange, e.currentTarget) }, text),
+      h("button", { class: "remove", "aria-label": `Remove ${name} filter`, onclick: () => {
+        onchange({ ...copy(q), ...copy(Object.fromEntries(keys.map(x => [x, DEFAULTS[x]]))) }, (set[k + 1] || set[k - 1])?.[3] || "");
+      } }, "×")), " "];
   }));
-  const copyButton = h("button", { class: "btn", "data-key": "copy", "aria-label": "Copy filter sentence", onclick: async () => {
-    try {
-      await navigator.clipboard.writeText(`${sentence(q, methods, { full: true }).map(x => x[0]).join("")} PDBMine release ${i.release}.`);
-      copyButton.textContent = "Copied"; say("Copied");
-      setTimeout(() => { copyButton.textContent = "Copy"; }, 2000);
-    } catch { getSelection().selectAllChildren(p); }
-  } }, "Copy");
-  return [p, h("div", { class: "tools" }, h("button", { class: "btn", "data-key": "all", "aria-haspopup": "dialog", onclick: e => openEditor(null, q, onchange, e.currentTarget) }, "All filters"), copyButton)];
 }

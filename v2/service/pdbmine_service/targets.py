@@ -1,4 +1,4 @@
-"""Find every PDB chain similar to uploaded target sequences (e.g. CASP targets), with MMseqs2.
+"""Find every PDB chain similar to uploaded sequences, with MMseqs2.
 
 The result is a list of chains to leave out of searches. Only that list is kept, never the sequences.
 """
@@ -29,7 +29,7 @@ def parse_fasta(text):
         s = "".join(seq).upper().rstrip("*")
         if name is None and not s:
             return
-        label = name or f"target {len(out) + 1}"
+        label = name or f"sequence {len(out) + 1}"
         if not s:
             raise BadRequest(f"{label}: no sequence")
         if not (s.isascii() and s.isalpha()):
@@ -42,7 +42,7 @@ def parse_fasta(text):
         line = line.strip()
         if line.startswith(">"):
             flush()
-            name, seq = (line[1:].split() or [f"target {len(out) + 1}"])[0][:80], []
+            name, seq = (line[1:].split() or [f"sequence {len(out) + 1}"])[0][:80], []
         elif line and not line.startswith("#"):
             seq.append("".join(line.split()))
     flush()
@@ -100,7 +100,7 @@ class Targets:
         if not os.path.exists(path):
             if not self._one.acquire(timeout=120):
                 from .state import Busy
-                raise Busy("another target search is running; try again in a moment")
+                raise Busy("another similarity search is running; try again in a moment")
             try:
                 self.state.clean_results()
                 hits = self._search(s, seqs, identity, coverage)
@@ -141,11 +141,11 @@ class Targets:
         """(result, chain indices to leave out)."""
         path = self.state.result_path(uid, "targets")
         if path is None or not os.path.exists(path):
-            raise BadRequest("the uploaded targets have expired; upload them again")
+            raise BadRequest("the uploaded sequences have expired; upload them again")
         with open(path) as f:
             r = json.load(f)
         s = self.state.get()
         if r["release"] != s.ix.release:
-            raise BadRequest("the database was updated after these targets were uploaded; upload them again")
+            raise BadRequest("the database was updated after these sequences were uploaded; upload them again")
         seqs = [h[0] for t in r["targets"] for h in t["hits"]]
         return r, np.flatnonzero(np.isin(s.a["chain_seq"], seqs))

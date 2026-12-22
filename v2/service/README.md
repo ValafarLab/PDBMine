@@ -1,7 +1,6 @@
 # PDBMine v2 query service
 
-Serves a v2 release over HTTP: the website at `/`, v1's API unchanged for existing scripts, and a v2 API with every
-field and filter. Python, one process, no database server. The interactive reference is at `/docs`.
+Serves a v2 release over HTTP: the website at `/` and an API with every field and filter. Python, one process, no database server. The interactive reference is at `/docs`.
 
 ## Running
 
@@ -25,8 +24,8 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 | `PDBMINE_WARM` | `core` | read into memory at start: `none`, `core`, or `all`. `all` suits slow disks; the memory limit must exceed the index size |
 | `PDBMINE_MAX_CONCURRENT` | 4 | heavy requests at once; others wait up to 20 s, then get 503 |
 | `PDBMINE_MAX_SCAN` | 30,000,000 | fragments one request may read |
-| `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export or v1 result |
-| `PDBMINE_RESULTS_DAYS` | 7 | how long v1 results and target lists are kept |
+| `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export; the second is for the `v1` format |
+| `PDBMINE_RESULTS_DAYS` | 7 | how long target lists are kept |
 
 The remaining limits are in `pdbmine_service/config.py`. There is no login or per-client rate limit: put it behind a
 proxy that has one.
@@ -39,10 +38,10 @@ proxy that has one.
 | `GET /v2/api/organisms?q=` | organisms by name, common name or taxonomy id |
 | `POST /v2/api/search` | matches, chains and entries per window |
 | `POST /v2/api/matches` | the fragments themselves, paged, with every field per residue |
-| `POST /v2/api/structure` | secondary structure at every residue of the sequence, over all windows covering it |
-| `POST /v2/api/density` | 2D histogram of any two angles, and secondary structure counts. `fine_bins` adds a finer histogram, `points` the angle pairs themselves when there are at most that many |
+| `POST /v2/api/structure` | secondary structure at every residue of the sequence, over all windows covering it; with `angles`, two angle profiles per residue |
+| `POST /v2/api/density` | 2D histogram of any two angles, and secondary structure counts. `clusters_90` counts the matching chains with everything 90% identical counted once. `fine_bins` adds a finer histogram, `points` the angle pairs themselves when there are at most that many |
 | `POST /v2/api/export` | all matches as CSV, Parquet, or `v1`: the tar of small files that PDBMine 1 returned, with the filters applied |
-| `POST /v2/api/targets` | upload target sequences (FASTA); returns an id that excludes similar chains |
+| `POST /v2/api/targets` | upload sequences (FASTA); returns an id that excludes similar chains |
 | `GET /v2/api/protein/{id}` | one entry; `?conformers=all&models=all&coordinates=true`; `?residues=false` lists its chains |
 
 ```bash
@@ -54,7 +53,7 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `before` is strict, and uses the release date unless `date_field` is `deposition`.
 - `conformers` is `first` (v1's choice), `major` (highest occupancy) or `all`.
 - `exclude_ids` drops entries; with `exclude_identity` (30–100) also every chain in the same sequence cluster.
-- `exclude_targets` takes the id from `/targets`: chains matching a target by MMseqs2 at the given identity and
+- `exclude_targets` takes the id from `/targets`: chains matching an uploaded sequence by MMseqs2 at the given identity and
   coverage are dropped. Uploaded sequences are not stored, only the list of chains they matched.
 - A window never spans residues missing from the structure.
 - `region` on `/matches`, `/density` and `/export` keeps the matches whose angles at one residue lie in a rectangle, e.g.
@@ -71,18 +70,6 @@ RedirectMatch ^/PDBMine$ /PDBMine/
 ProxyPass        /PDBMine/ http://127.0.0.1:8077/
 ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/
 ```
-
-## v1 API
-
-Same paths, JSON and archives as v1. `tools/compare_with_v1.py` sends the same requests to v1's Go service and to this
-one, loaded with identical data. Where they differ on purpose:
-
-- v1 stored disulfide-bonded cysteines as `X`, so sequences containing C missed them. They are `C` here.
-- Gaps follow the deposited sequence, not the author's numbering, and residues with insertion codes are kept.
-- Chains with names longer than one character are included.
-- v1 never found the last residue of the longest chain with a window of 1.
-- Very large v1 queries are refused (`PDBMINE_MAX_V1_RESIDUES`).
-- Results expire. v1 archives lacked the end-of-file blocks; these are complete.
 
 ## Tests
 

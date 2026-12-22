@@ -1,5 +1,6 @@
-"""The HTTP API on a small release: v1's shapes and conventions, v2's fields, filters and errors."""
+"""The HTTP API on a small release: fields, filters, downloads and errors."""
 import csv
+import hashlib
 import io
 import os
 import shutil
@@ -33,84 +34,25 @@ def c(setup):
     return setup[0]
 
 
-def v1_query(c, **body):
-    r = c.post("/v1/api/query", json=body)
-    assert r.status_code in (200, 201), r.text
-    uid = r.json()["queryID"]
-    for _ in range(200):
-        if c.get(f"/v1/api/query/{uid}", params={"show": "status"}).json() != {"status": "Running"}:
-            break
-        time.sleep(0.05)
-    return uid
+def test_v1_api_is_gone(c):
+    assert c.post("/v1/api/query", json={"residueChain": RUBREDOXIN, "codeLength": 1, "windowSize": 7}).status_code == 404
+    assert c.get("/v1/api/protein/1D3Z").status_code == 404
+    assert all(p.startswith("/v2/api/") for p in c.get("/openapi.json").json()["paths"])
 
 
-def test_v1_query(c):
-    uid = v1_query(c, residueChain=RUBREDOXIN, codeLength=1, windowSize=7)
-    r = c.get(f"/v1/api/query/{uid}").json()
-    assert r["status"] == "Complete" and r["queryID"] == uid and len(r["frames"]) == 20
-    first = r["frames"]["000_AKYVCKI"]["1RWD_A"][0]
-    assert first[0] == {"residueName": "A", "phi": 360, "psi": -54.2} and "".join(x["residueName"] for x in first) == "AKYVCKI"
-    assert set(c.get(f"/v1/api/query/{uid}", params={"show": "queryid"}).json()) == {"queryID"}
-    # the same request again returns the same stored query
-    assert c.post("/v1/api/query", json={"residueChain": RUBREDOXIN, "codeLength": 1, "windowSize": 7}).json() == \
-        {"status": "Complete", "queryID": uid}
-    tar = tarfile.open(fileobj=io.BytesIO(c.get(f"/v1/api/query/{uid}/tarball").content))
-    names = tar.getnames()
-    assert "fragment_data/000_AKYVCKI/1RWD_A_00.csv" in names and "residue_data/000_A.csv" in names
-    assert tar.extractfile("fragment_data/000_AKYVCKI/1RWD_A_00.csv").read().decode().splitlines()[:2] == \
-        ["Residue,Phi,Psi", "A,360.0,-54.2"]
-    assert tar.extractfile("fragment_data/000_AKYVCKI_summary.csv").read().decode().startswith("1RWD,A,00,A,K,Y,V,C,K,I,360.0,-54.2,")
+def test_matches_name_their_cluster(c):
+    q = {"sequence": "TLTG", "window": 4}
+    got = c.post("/v2/api/matches", json={**q, "limit": 1000}).json()["matches"]
+    groups = {m["cluster_90"] if m["cluster_90"] is not None else (m["entry"], m["label_chain"]) for m in got}
+    assert len(groups) == c.post("/v2/api/density", json={**q, "residue": 0}).json()["clusters_90"]
 
 
-def test_v1_three_letter_and_errors(c):
-    uid = v1_query(c, residueChain="ala lys TYR", codeLength=3, windowSize=2)
-    assert list(c.get(f"/v1/api/query/{uid}").json()["frames"]) == ["000_ALALYS", "003_LYSTYR"]
-    for body, text in (({"residueChain": "AA", "codeLength": 2, "windowSize": 1}, "must be 1 or 3"),
-                       ({"residueChain": "AAAA", "codeLength": 3, "windowSize": 1}, "does not match 3 character"),
-                       ({"residueChain": "AA", "codeLength": 1, "windowSize": 3}, "cannot be larger"),
-                       ({"residueChain": "AA", "codeLength": 1, "windowSize": 0}, "at least 1"),
-                       ({"residueChain": 5, "codeLength": 1, "windowSize": 1}, "must be text")):
-        r = c.post("/v1/api/query", json=body)
-        assert r.status_code == 400 and r.json()["status"] == "Invalid request" and text in r.json()["error"]
-    for path in ("query/nope", "query/00000000-0000-0000-0000-000000000000", "protein/ZZZZ", "database/chain/9999",
-                 "database/pdbdata/ZZZZ", "database/jumptable/residue/A/index/99999", "database/nope"):
-        r = c.get("/v1/api/" + path)
-        assert r.status_code == 404 and r.json()["status"] == "Record Not Found", path
-    assert c.get("/v1/api/database/chain/x").status_code == 400
-
-
-def test_v1_protein(c):
-    r = c.get("/v1/api/protein/1d3z").json()
-    assert r["proteinName"] == "1D3Z" and list(r["chains"]) == ["A"] and len(r["chains"]["A"]) == 10
-    assert "".join(x["residueName"] for x in r["chains"]["A"][0]).startswith("MQIFVKTLTG")
-    assert c.get("/v1/api/protein/1D3Z", params={"chain": "Q"}).json()["chains"] == {}
-    assert "1AW4" not in c.get("/v1/api/protein").json()       # DNA only
-    names = tarfile.open(fileobj=io.BytesIO(c.get("/v1/api/protein/1D3Z/tarball").content)).getnames()
-    assert names == [f"1D3Z_A_{i:02d}.csv" for i in range(10)]
-
-
-def test_v1_database_records_agree(c):
-    """Chains, residues, dihedrals and sets all describe the same data, as in v1's file."""
-    get = lambda p: c.get("/v1/api/database/" + p).json()  # noqa: E731
-    n = get("chain")["length"]
-    chains = [get(f"chain/{i}") for i in range(n)]
-    entry = get("pdbdata/1D3Z")
-    ch = chains[entry["chainIndex"]]
-    assert ch["sourcePDB"] == "1D3Z" and ch["numModels"] == 10
-    model3 = c.get("/v1/api/protein/1D3Z").json()["chains"]["A"][3]
-    at = ch["modelIndex"] + 3 * ch["modelLength"]
-    assert get(f"residue/{at}/length/5") == [x["residueName"] for x in model3[:5]]
-    assert get(f"dihedral/{at + 4}") == {k: model3[4][k] for k in ("phi", "psi")}
-    seqs = [get(f"residue/{x['residueIndex']}/length/{x['numResidues']}") for x in chains]
-    keys = {(k["resIndex"], k["residueName"]) for k in get("jumptable/keys")}
-    assert keys == {(i, a) for s in seqs for i, a in enumerate(s)}
-    for i, a in ((0, seqs[0][0]), (5, "K"), (40, next(x[40] for x in seqs if len(x) > 40))):
-        want = [k for k, s in enumerate(seqs) if len(s) > i and s[i] == a]
-        e = get(f"jumptable/residue/{a.lower()}/index/{i}")
-        assert e["setNumMembers"] == len(want)
-        assert get(f"setmember/{e['setStartIndex']}/length/{len(want)}") == want
-    assert get("setmember")["length"] == sum(map(len, seqs))
-    assert get("manifest")[3]["numEntries"] == n and get("header")["signature"] == "AngleDat"
+def test_wrong_values_are_refused(c):
+    r = c.post("/v2/api/search", json={"sequence": RUBREDOXIN, "filters": {"date_field": "bogus"}})
+    assert r.status_code == 400 and "date_field" in r.json()["error"]
+    r = c.get("/v2/api/protein/1RWD?chain=Z")
+    assert r.status_code == 404 and "no protein chain Z" in r.json()["error"]
+    assert c.get("/v2/api/protein/1RWD?chain=A").json()["chains"][0]["chain"] == "A"
 
 
 def test_v2_search_matches_and_pages(c):
@@ -275,6 +217,38 @@ def test_region(c):
     assert c.post("/v2/api/export", json={**q, "region": {**bad, "residue": 9}}).status_code == 400
 
 
+def test_angle_profiles(c):
+    """The profile of every residue is the row and column sums of its density."""
+    q = {"sequence": "TLTGK", "window": 4}
+    for angles in (["phi", "psi"], ["chi1", "psi"]):
+        got = c.post("/v2/api/structure", json={**q, "angles": angles}).json()["residues"]
+        plain = c.post("/v2/api/structure", json=q).json()["residues"]
+        seen = 0
+        for i, r in enumerate(got):
+            assert {k: r[k] for k in ("ss", "ss_missing")} == plain[i]
+            d = c.post("/v2/api/density", json={**q, "residue": i, "x": angles[0], "y": angles[1]}).json()["counts"]
+            assert r["angles"] == [[sum(col) for col in zip(*d)], [sum(row) for row in d]]
+            seen += sum(r["angles"][0])
+        assert seen
+    for bad in (["phi"], ["phi", "nope"]):
+        assert c.post("/v2/api/structure", json={**q, "angles": bad}).status_code == 400
+    assert c.post("/v2/api/structure", json={**q, "angles": ["phi", "psi"], "bins": -1}).status_code == 400
+
+
+def test_distinct_proteins(c):
+    """Clusters counted for one window, all windows and a region equal what the match lists and the filter give."""
+    q = {"sequence": "TLTGK", "window": 4}
+    one = c.post("/v2/api/search", json={**q, "filters": {"nonredundant": 90}}).json()["frames"]
+    every = c.post("/v2/api/search", json=q).json()["frames"]
+    n = [c.post("/v2/api/density", json={**q, "residue": 2, "frame": f}).json()["clusters_90"] for f in (0, 1)]
+    assert n == [f["chains"] for f in one] and all(0 < k <= f["chains"] for k, f in zip(n, every))
+    both = c.post("/v2/api/density", json={**q, "residue": 2}).json()["clusters_90"]
+    assert max(n) <= both <= sum(n)
+    region = {"residue": 2, "x_range": [-180, 180], "y_range": [-180, 0]}
+    d = c.post("/v2/api/density", json={**q, "residue": 2, "frame": 0, "region": region}).json()
+    assert 0 < d["selected"]["clusters_90"] <= min(d["clusters_90"], d["selected"]["chains"])
+
+
 def test_points_and_structure(c):
     q = {"sequence": "TLTGK", "window": 4}
     d = c.post("/v2/api/density", json={**q, "residue": 2, "points": 5000}).json()
@@ -297,14 +271,22 @@ def test_export_in_v1_layout(c, setup):
         assert r.status_code == 200, r.text
         t = tarfile.open(fileobj=io.BytesIO(r.content))
         return {m.name: t.extractfile(m).read() for m in t.getmembers()}
-    uid = v1_query(c, residueChain=RUBREDOXIN, codeLength=1, windowSize=7)
+
+    def digest(got):
+        h = hashlib.sha256()
+        for name in sorted(got):
+            h.update(name.encode() + b"\0" + got[name] + b"\0")
+        return len(got), h.hexdigest()
     q = {"sequence": RUBREDOXIN, "window": 7, "format": "v1"}
     r = c.post("/v2/api/export", json=q)
     assert r.headers["content-disposition"].endswith('_w7_all-windows_v1.tar"')
-    assert files(r) == files(c.get(f"/v1/api/query/{uid}/tarball"))          # without filters, byte for byte v1's
-    uid = v1_query(c, residueChain="ala lys TYR", codeLength=3, windowSize=2)
-    assert files(c.post("/v2/api/export", json={"sequence": "ala lys TYR", "code_length": 3, "window": 2, "format": "v1"})) \
-        == files(c.get(f"/v1/api/query/{uid}/tarball"))
+    got = files(r)
+    assert got["fragment_data/000_AKYVCKI/1RWD_A_00.csv"].decode().splitlines()[:2] == ["Residue,Phi,Psi", "A,360.0,-54.2"]
+    assert got["fragment_data/000_AKYVCKI_summary.csv"].decode().startswith("1RWD,A,00,A,K,Y,V,C,K,I,360.0,-54.2,")
+    three = files(c.post("/v2/api/export", json={"sequence": "ala lys TYR", "code_length": 3, "window": 2, "format": "v1"}))
+    if "PDBMINE_TEST_RELEASE" not in os.environ:      # the archives v1's own API gave for these two queries
+        assert digest(got) == (66, "0ca1f280d78dcf4ab39b6c7c078ace10bd0df2a97e10e542d9aea32bb08ebeac")
+        assert digest(three) == (27, "94c20f09b84714ebb66a2547d435cb397802b030f48bd63531f5f7d74bf36a6c")
     # filters, one window and a region give the same matches as the CSV
     q["window"] = 3
     region = {"residue": 3, "x_range": [-180, 0], "y_range": [100, 180]}
@@ -321,3 +303,17 @@ def test_export_in_v1_layout(c, setup):
     state.cfg.max_v1_residues = old
     assert r.status_code == 400 and "too many for the v1 format" in r.json()["error"]
     assert not [f for f in os.listdir(setup[2] / "results") if f.startswith("export_")]
+
+
+def test_api_page_lists_every_field():
+    """The API page documents every field the requests take, and no other filter."""
+    import re
+    from pathlib import Path
+    from pdbmine_service import v2
+    text = (Path(v2.__file__).parent / "web" / "pages.js").read_text()
+    names = {n for group in re.findall(r'\["([a-z_0-9, ]+)", ', text) for n in group.split(", ")}
+    models = (v2.FilterModel, v2.Query, v2.Region, v2.MatchQuery, v2.DensityQuery, v2.StructureQuery, v2.ExportQuery,
+              v2.TargetUpload)
+    assert not {f for m in models for f in m.model_fields} - names
+    filters = text[text.index("const FILTERS"):text.index("const REGION")]
+    assert set(re.findall(r'^    \["([a-z_]+)"', filters, re.M)) == set(v2.FilterModel.model_fields)

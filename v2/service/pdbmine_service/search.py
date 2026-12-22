@@ -257,9 +257,9 @@ class Searcher:
         a, ix = self.a, self.ix
         e = np.ones(len(a["entry_id"]), bool)
         cut = _date(flt.before, "before")
+        if flt.date_field not in ("release", "deposition"):
+            raise BadRequest("date_field must be release or deposition")
         if cut is not None:
-            if flt.date_field not in ("release", "deposition"):
-                raise BadRequest("date_field must be release or deposition")
             d = a["entry_released" if flt.date_field == "release" else "entry_deposited"]
             e &= (d > 0) & (d < cut)      # no date: cannot show it is early enough
         if flt.methods:
@@ -347,13 +347,23 @@ class Searcher:
             m = self._one_per_cluster(m, flt.nonredundant)
         return m
 
+    def cluster_of(self, chain, level):
+        cl = self.clusters(level)[chain].astype(np.int64)
+        return np.where(cl < 0, -1 - chain.astype(np.int64), cl)    # not in any cluster: stands alone
+
+    def distinct(self, parts, level):
+        """Sequence clusters among the chains of several sets of matches, each counted once."""
+        seen = np.zeros(len(self.a["run_chain"]), bool)
+        for m in parts:
+            seen[m.run] = True
+        return len(np.unique(self.cluster_of(np.unique(self.a["run_chain"][seen]), level)))
+
     def _one_per_cluster(self, m, level):
         """Keep the best-resolved chain of each cluster among the matches (its first matching model)."""
         a = self.a
         runs = np.unique(m.run)
         chain = a["run_chain"][runs]
-        cl = a[f"chain_cluster{level}"][chain].astype(np.int64)
-        cl = np.where(cl < 0, -1 - chain.astype(np.int64), cl)      # not in any cluster: stands alone
+        cl = self.cluster_of(chain, level)
         res = np.nan_to_num(a["entry_resolution"][a["chain_entry"][chain]], nan=np.inf)
         order = np.lexsort((runs, res, cl))
         lead = np.ones(len(order), bool)
@@ -456,10 +466,30 @@ class Searcher:
             keep &= (v > -32768) & ((v - lo) % 36000 < ((hi - lo) % 36000 or 36000))
         return keep
 
-    def density(self, vx, vy, bins=72):
-        """Counts of (x, y) angle pairs. Row = y bin, column = x bin."""
+    def profile(self, m, w, angles, bins=72):
+        """Counts of each of two angles at each position of the fragment, over the matches that have both there:
+        shape (w, 2, bins). These are the sums of the rows and columns of `density`."""
+        self.check_bins(bins)
+        if any(a not in ANGLES for a in angles):
+            raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
+        n = np.zeros((w, 2, bins), np.int64)
+        for i in range(0, len(m), CHUNK):
+            v = [self.read(a, m[i:i + CHUNK], w).astype(np.int64) for a in angles]
+            ok = (v[0] > -32768) & (v[1] > -32768)
+            for k in range(2):
+                b = ((v[k] + 18000) % 36000) // (36000 // bins)
+                for j in range(w):
+                    n[j, k] += np.bincount(b[ok[:, j], j], minlength=bins)
+        return n
+
+    @staticmethod
+    def check_bins(bins):
         if not (4 <= bins <= 360 and 360 % bins == 0):
             raise BadRequest("bins must divide 360 and be between 4 and 360")
+
+    def density(self, vx, vy, bins=72):
+        """Counts of (x, y) angle pairs. Row = y bin, column = x bin."""
+        self.check_bins(bins)
         ok = (vx > -32768) & (vy > -32768)
         bx, by = (((v[ok] + 18000) % 36000) // (36000 // bins) for v in (vx, vy))     # +180 and -180 are one angle
         return np.bincount(by * bins + bx, minlength=bins * bins).reshape(bins, bins)
