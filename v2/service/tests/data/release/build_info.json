@@ -1,0 +1,10 @@
+{
+ "release": "test",
+ "schema_version": "2.0.0",
+ "built_utc": "2026-12-22T14:26:38+00:00",
+ "n_entries": 8,
+ "n_chains": 9,
+ "n_residue_rows": 1848,
+ "n_entries_tier2_missing": 0,
+ "latest_release_date": "2026-12-02"
+}

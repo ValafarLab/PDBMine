@@ -97,3 +97,7 @@ docker run --rm --entrypoint python pdbmine-build -m pytest -q tests
 The tests use five small real entries in `builder/tests/data`: an NMR ensemble, an X-ray entry with
 alternate conformations, crambin at 0.54 Å (three conformations and microheterogeneity), a DNA-only
 entry, and an NMR entry that broke DSSP in the v1 pipeline.
+
+## Query service
+
+`service/` serves a release over HTTP, with v1's API and a new one. See `service/README.md`.
