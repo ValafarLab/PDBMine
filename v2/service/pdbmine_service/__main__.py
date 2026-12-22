@@ -22,8 +22,11 @@ def main():
         import uvicorn
 
         from .app import create_app
+        from .config import Config
         # One process: the arrays are shared memory maps and numpy releases the interpreter lock
-        uvicorn.run(create_app(), host=args.host, port=args.port, log_level="info")
+        cfg = Config()
+        uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level="info", server_header=False,
+                    limit_concurrency=cfg.max_connections)
 
 
 if __name__ == "__main__":

@@ -51,11 +51,11 @@ docker build -t pdbmine-build v2/builder
 
 # one-off full build from a local mirror of the PDB mmCIF archive
 rsync -rlpt -z --delete --port=33444 rsync.wwpdb.org::ftp/data/structures/divided/mmCIF/ mirror/
-docker run --rm -v $PWD:/w pdbmine-build --log /w/build.log \
+docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build --log /w/build.log \
   build --mirror /w/mirror --cache /w/cache --releases /w/releases
 
 # weekly incremental update straight from the PDB website (no local mirror needed)
-docker run --rm -v $PWD:/w pdbmine-build --log /w/update.log \
+docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build --log /w/update.log \
   update --cache /w/cache --releases /w/releases --staging /w/staging
 ```
 
@@ -74,7 +74,7 @@ docker run --rm -v $PWD:/w pdbmine-build --log /w/update.log \
 The release always contains everything. Filters apply when you take data out:
 
 ```bash
-docker run --rm -v $PWD:/w pdbmine-build export --release /w/releases/current --out /w/casp15 \
+docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build export --release /w/releases/current --out /w/casp15 \
   --cutoff 2022-05-01 --exclude /w/casp15_targets.txt --conformers first
 ```
 

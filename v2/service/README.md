@@ -11,7 +11,9 @@ docker build -t pdbmine-service v2/service
 docker run --rm -v $PWD:/data --user $(id -u):$(id -g) pdbmine-service \
   index --release /data/releases/current --out /data/index
 
-docker run -d --name pdbmine -p 127.0.0.1:8077:8077 --read-only --tmpfs /tmp --memory 6g \
+docker run -d --name pdbmine -p 127.0.0.1:8077:8077 --restart unless-stopped \
+  --read-only --tmpfs /tmp:size=64m --memory 6g --memory-swap 6g --cpus 4 --pids-limit 256 \
+  --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=20m --log-opt max-file=5 \
   -v $PWD/index:/data/index:ro -v $PWD/releases:/data/releases:ro -v pdbmine-results:/data/results pdbmine-service
 ```
 
@@ -22,13 +24,19 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 |---|---|---|
 | `PDBMINE_ROOT_PATH` | | path prefix behind a proxy, e.g. `/PDBMine` |
 | `PDBMINE_WARM` | `core` | read into memory at start: `none`, `core`, or `all`. `all` suits slow disks; the memory limit must exceed the index size |
-| `PDBMINE_MAX_CONCURRENT` | 4 | heavy requests at once; others wait up to 20 s, then get 503 |
-| `PDBMINE_MAX_SCAN` | 30,000,000 | fragments one request may read |
+| `PDBMINE_MAX_CONCURRENT`, `PDBMINE_MAX_WAITING` | 4, 20 | heavy requests at once, and waiting up to 20 s; others get 503 |
+| `PDBMINE_MAX_CONNECTIONS`, `PDBMINE_MAX_PER_CLIENT` | 60, 24 | connections in all, and API requests at once from one address (the last one in `X-Forwarded-For`) |
+| `PDBMINE_MAX_SECONDS` | 60 | time for one request; exports get five times this |
+| `PDBMINE_MAX_SCAN` | 30,000,000 | fragments read at once, by all requests together |
+| `PDBMINE_MAX_PAGE` | 50,000 | residues in one JSON answer |
 | `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export; the second is for the `v1` format |
+| `PDBMINE_MAX_V1_FILES` | 1,000,000 | matches in one `v1` export, where each is a file |
+| `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once, and disk held by those not yet downloaded |
+| `PDBMINE_MAX_DOWNLOAD` | 1800 | seconds one download may take |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long target lists are kept |
 
-The remaining limits are in `pdbmine_service/config.py`. There is no login or per-client rate limit: put it behind a
-proxy that has one.
+The remaining limits are in `pdbmine_service/config.py`. There is no login. Publish the port on
+127.0.0.1 only, behind a proxy that sets `X-Forwarded-For`.
 
 ## v2 API
 
@@ -54,7 +62,7 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `conformers` is `first` (v1's choice), `major` (highest occupancy) or `all`.
 - `exclude_ids` drops entries; with `exclude_identity` (30–100) also every chain in the same sequence cluster.
 - `exclude_targets` takes the id from `/targets`: chains matching an uploaded sequence by MMseqs2 at the given identity and
-  coverage are dropped. Uploaded sequences are not stored, only the list of chains they matched.
+  coverage are dropped. Uploaded sequences are not stored, only their names, lengths and the chains they matched.
 - A window never spans residues missing from the structure.
 - `region` on `/matches`, `/density` and `/export` keeps the matches whose angles at one residue lie in a rectangle, e.g.
   `{"residue": 9, "x": "phi", "y": "psi", "x_range": [170, -170], "y_range": [0, 60]}`; a range may cross 180.
@@ -67,9 +75,17 @@ prefix without a slash:
 
 ```apache
 RedirectMatch ^/PDBMine$ /PDBMine/
-ProxyPass        /PDBMine/ http://127.0.0.1:8077/
+ProxyPass        /PDBMine/ http://127.0.0.1:8077/ disablereuse=On timeout=330
 ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/
+<Location /PDBMine/>
+    LimitRequestBody 1000000
+    RequestHeader unset Cookie
+    RequestHeader unset Authorization
+</Location>
 ```
+
+Without `disablereuse`, connections Apache keeps open would count toward `PDBMINE_MAX_CONNECTIONS`. Keep that limit well
+under Apache's `MaxRequestWorkers`, so slow downloads cannot use up the workers of other sites.
 
 ## Tests
 

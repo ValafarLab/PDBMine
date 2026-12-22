@@ -3,11 +3,13 @@ import gzip
 import json
 import logging
 import os
+import re
 import urllib.request
 
 from .defs import CLUSTER_LEVELS, HOLDINGS_LAST_MODIFIED, MMCIF_PATH, PDB_FILES, RCSB_CLUSTERS
 
 log = logging.getLogger("pdbmine")
+PDB_ID = re.compile(r"[0-9A-Za-z_]{4,12}")       # ids become file names, so nothing else is accepted
 UA = {"User-Agent": "pdbmine-build"}
 
 
@@ -19,7 +21,11 @@ def _get(url, timeout=120):
 
 def holdings_last_modified():
     """{PDB ID: last-modified ISO timestamp} for every released entry."""
-    return json.loads(gzip.decompress(_get(HOLDINGS_LAST_MODIFIED)))
+    out = json.loads(gzip.decompress(_get(HOLDINGS_LAST_MODIFIED)))
+    bad = [i for i in out if not PDB_ID.fullmatch(i)]
+    if bad:
+        raise ValueError(f"unexpected entry id in the holdings list: {bad[0][:40]!r}")
+    return out
 
 
 def entry_url(pdb_id):
@@ -28,6 +34,8 @@ def entry_url(pdb_id):
 
 
 def download_entry(pdb_id, dest_dir):
+    if not PDB_ID.fullmatch(pdb_id):
+        raise ValueError(f"not an entry id: {pdb_id[:40]!r}")
     p = pdb_id.lower()
     d = os.path.join(dest_dir, p[1:3])
     os.makedirs(d, exist_ok=True)

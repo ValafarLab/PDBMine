@@ -5,6 +5,7 @@ import io
 import os
 import shutil
 import tarfile
+import threading
 import time
 
 import pyarrow.parquet as pq
@@ -145,6 +146,117 @@ def test_targets(c):
     assert c.post("/v2/api/search", json=q).json()["frames"][0]["matches"] == 0
     for bad in ({"fasta": ""}, {"fasta": ">a\nAC-D"}, {"fasta": "ACD", "identity": 5}):
         assert c.post("/v2/api/targets", json=bad).status_code == 400
+
+
+def test_odd_numbers_and_text(c):
+    q = '{"sequence": "TLTG", "window": 4, "filters": {"%s": %s}}'
+    for field in ("min_occupancy", "max_bfactor", "max_resolution"):
+        for value in ("NaN", "Infinity", "1e999"):
+            assert c.post("/v2/api/search", content=q % (field, value)).status_code == 400
+    assert c.post("/v2/api/search", content=q % ("min_occupancy", "1e308")).status_code == 400
+    assert c.post("/v2/api/search", content='{"sequence": "TLTG", "\\ud800": 1}').status_code == 400
+
+
+def test_limits_are_shared(c, setup):
+    state, q = setup[1], {"sequence": "TLTG", "window": 4}
+    old = state.cfg.max_waiting, state.cfg.max_disk, state.cfg.max_scan
+    code = lambda path="search", **kw: c.post("/v2/api/" + path, json={**q, **kw}).status_code
+    turns = [state.slot() for _ in range(state.cfg.max_concurrent)]
+    [t.__enter__() for t in turns]
+    try:                                    # every turn taken and no room to wait: refused at once, pages still work
+        state.cfg.max_waiting = 0
+        assert code() == 503 and c.get("/healthz").status_code == 200
+    finally:
+        state.cfg.max_waiting = old[0]
+        [t.__exit__(None, None, None) for t in turns]
+    assert code() == 200
+    with state.exporting(), state.exporting():
+        assert code("export") == 503
+    state.cfg.max_disk = -1
+    assert code("export") == 503
+    state.cfg.max_disk = old[1]
+    assert code("export") == 200
+    state.cfg.max_scan = 3                  # a repeated window counts each time it is read
+    assert c.post("/v2/api/density", json={"sequence": "AAAAAA", "window": 1, "residue": 0}).status_code == 400
+    state.cfg.max_scan = old[2]
+    assert state._reading == 0 and state._waiting == 0
+
+
+def test_one_address_cannot_take_every_connection():
+    import asyncio
+
+    from pdbmine_service.app import ClientLimit
+    codes, hold = [], asyncio.Event()
+
+    async def app(scope, receive, send):
+        await hold.wait()
+        codes.append(200)
+
+    async def send(msg):
+        if msg["type"] == "http.response.start":
+            codes.append(msg["status"])
+
+    async def run():
+        limit = ClientLimit(app, 2)
+
+        def call(via, path="/v2/api/search"):
+            return asyncio.create_task(limit({"type": "http", "path": path, "headers": [(b"x-forwarded-for", via)]}, None, send))
+        # the first part is whatever the visitor sent, and must not help
+        jobs = [call(b"1.1.1.1, 9.9.9.9"), call(b"2.2.2.2, 9.9.9.9"), call(b"3.3.3.3, 9.9.9.9"), call(b"8.8.8.8"),
+                call(b"9.9.9.9", "/web/app.js")]
+        await asyncio.sleep(0.01)
+        assert codes == [429]
+        hold.set()
+        await asyncio.gather(*jobs)
+        assert codes == [429, 200, 200, 200, 200] and not limit.active
+    asyncio.run(run())
+
+
+def test_two_large_searches_take_turns(setup):
+    state, order = setup[1], []
+    first = state.reading(state.cfg.max_scan)
+    first.__enter__()
+
+    def second():
+        with state.reading(1):
+            order.append("second")
+    t = threading.Thread(target=second)
+    t.start()
+    time.sleep(0.2)
+    order.append("first")
+    first.__exit__(None, None, None)
+    t.join(5)
+    assert order == ["first", "second"]
+
+
+def test_time_limit(c, setup):
+    state = setup[1]
+    old, state.cfg.max_seconds = state.cfg.max_seconds, -1
+    for path in ("search", "structure", "export"):
+        r = c.post("/v2/api/" + path, json={"sequence": "TLTG", "window": 4})
+        assert r.status_code == 400 and "too long" in r.json()["error"]
+    state.cfg.max_seconds = old
+    assert not [f for f in os.listdir(state.cfg.results) if f.startswith("export_")]
+
+
+def test_unfinished_files_are_removed_at_start(setup):
+    state = setup[1]
+    d = state.cfg.results
+    os.makedirs(os.path.join(d, "targets_abc"))
+    for f in ("targets_abc/q.fasta", "export_abc.csv", "x.targets.tmp", "keep.targets"):
+        open(os.path.join(d, f), "w").close()
+    state._clear_unfinished()
+    left = os.listdir(d)
+    assert "keep.targets" in left and not {"targets_abc", "export_abc.csv", "x.targets.tmp"} & set(left)
+    os.remove(os.path.join(d, "keep.targets"))
+
+
+def test_long_window_in_v1_layout(c, release):
+    seq = "".join(c.get("/v2/api/protein/7EFD").json()["chains"][0]["residues"]["aa"])[:100]
+    r = c.post("/v2/api/export", json={"sequence": seq, "window": 100, "format": "v1"})
+    assert r.status_code == 200
+    names = tarfile.open(fileobj=io.BytesIO(r.content)).getnames()
+    assert f"fragment_data/000_{seq}_summary.csv" in names
 
 
 def test_new_release_is_picked_up(setup, release):
@@ -301,7 +413,7 @@ def test_export_in_v1_layout(c, setup):
     old, state.cfg.max_v1_residues = state.cfg.max_v1_residues, 3
     r = c.post("/v2/api/export", json=q)
     state.cfg.max_v1_residues = old
-    assert r.status_code == 400 and "too many for the v1 format" in r.json()["error"]
+    assert r.status_code == 400 and "too many matches for the v1 format" in r.json()["error"]
     assert not [f for f in os.listdir(setup[2] / "results") if f.startswith("export_")]
 
 

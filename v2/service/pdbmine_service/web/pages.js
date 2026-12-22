@@ -156,8 +156,8 @@ export async function apiPage(main, id, signal) {
     h("table", { class: "plain ends-list" }, h("caption", { class: "sr" }, "Endpoints"), h("tbody", {}, ENDPOINTS.map(e => h("tr", {}, h("th", { scope: "row" }, to(e.id, e.name)), h("td", {}, h("code", {}, route(e))), h("td", {}, e.purpose))))),
     section(ENDPOINTS[0]), filters, ENDPOINTS.slice(1).map(section),
     h("div", { class: "pair2" },
-      small("errors", "Errors", h("div", {}, h("p", {}, "The answer is ", h("code", {}, '{"error": "…"}'), " with one of these codes:"), fields([["400", "", "Something in the request is wrong; the message says what"], ["404", "", "No such entry"], ["413", "", "The request is too large"], ["503", "", "The server is busy; try again in a moment"]]))),
-      small("limits", "Limits", facts([["Sequence", plural(i.limits.sequence, "residue")], ["Window", plural(i.limits.window, "residue")], ["Export", plural(i.limits.export_rows, "row")], ["Request", `${num(i.limits.body_bytes / 1e6)} MB`]])))));
+      small("errors", "Errors", h("div", {}, h("p", {}, "The answer is ", h("code", {}, '{"error": "…"}'), " with one of these codes:"), fields([["400", "", "Something in the request is wrong; the message says what"], ["404", "", "No such entry"], ["413", "", "The request is too large"], ["429", "", "Too many requests at once from one address"], ["503", "", "The server is busy; try again in a moment"]]))),
+      small("limits", "Limits", facts([["Sequence", plural(i.limits.sequence, "residue")], ["Window", plural(i.limits.window, "residue")], ["Residues in one answer", num(i.limits.page_residues)], ["Export", plural(i.limits.export_rows, "row")], ["Request", `${num(i.limits.body_bytes / 1e6)} MB`]])))));
   drawn.forEach(f => f());
   arrive(id);
 }

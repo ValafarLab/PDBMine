@@ -1,16 +1,18 @@
 """The v2 API: every field, with filters. Nothing here keeps state except uploaded target lists."""
+import asyncio
 import os
 import tempfile
 import time
+from contextlib import contextmanager
+from functools import wraps
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
 
 from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
 from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
@@ -23,7 +25,7 @@ MAX_IDS = 20_000
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class FilterModel(Strict):
@@ -43,7 +45,7 @@ class FilterModel(Strict):
     models: str = Field("all", description="all or first")
     conformers: str = Field("first", description="first, major or all")
     max_bfactor: float | None = None
-    min_occupancy: float | None = None
+    min_occupancy: float | None = Field(None, ge=0, le=1)
     exclude_modified: bool = False
 
 
@@ -100,6 +102,21 @@ class TargetUpload(Strict):
     fasta: str
     identity: int = 30
     coverage: float = 0.5
+
+
+class Download(FileResponse):
+    """A temporary file, deleted when it is sent, when the visitor leaves, or when it takes too long."""
+
+    def __init__(self, path, seconds, **kw):
+        super().__init__(path, **kw)
+        self.seconds = seconds
+
+    async def __call__(self, scope, receive, send):
+        try:
+            async with asyncio.timeout(self.seconds):
+                await super().__call__(scope, receive, send)
+        finally:
+            os.remove(self.path)
 
 
 def _clean(v, digits):
@@ -229,6 +246,14 @@ def router(state):
     r = APIRouter(prefix="/v2/api", tags=["v2"])
     cfg, targets = state.cfg, Targets(state)
 
+    def heavy(f):
+        """Takes a turn, and writes the JSON there and not in the thread that serves everyone."""
+        @wraps(f)
+        def run(*args, **kw):
+            with state.slot():
+                return JSONResponse(f(*args, **kw))
+        return run
+
     def prepare(q):
         s = state.get()
         seq = parse_sequence(q.sequence, q.code_length)
@@ -250,10 +275,13 @@ def router(state):
             raise BadRequest(f"there are {len(frames)} windows, counted from 0")
         return frames[i]
 
-    def check_size(s, frames):
-        n = sum(s.count_unfiltered(f) for f in set(frames))
+    @contextmanager
+    def reading(s, frames):
+        n = sum(s.count_unfiltered(f) for f in frames)
         if n > cfg.max_scan:
             raise BadRequest(f"this would read {n:,} fragments; use a longer window")
+        with state.reading(n):
+            yield
 
     def select(s, m, region, frame, w):
         if region is None:
@@ -278,7 +306,7 @@ def router(state):
                             "identity_levels": list(CLUSTER_LEVELS), "angles": list(ANGLES),
                             "export_formats": ["csv", "parquet", "v1"], "target_search": targets.available()},
                 "limits": {"sequence": cfg.max_sequence, "window": cfg.max_window,
-                           "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
+                           "page_residues": cfg.max_page, "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
 
     @r.get("/organisms")
     def organisms(q: str = "", taxonomy_id: str = "", limit: int = 20):
@@ -292,18 +320,22 @@ def router(state):
                               hit[:max(1, min(limit, 100))]]}
 
     @r.post("/search")
+    @heavy
     def search(q: Query):
         """How often each window of the sequence occurs."""
         t = time.perf_counter()
         s, frames, flt = prepare(q)
-        with state.slot():
-            check_size(s, frames)
-            seen = {f: s.counts(s.find(f, flt)) for f in dict.fromkeys(frames)}
+        seen = dict.fromkeys(frames)
+        with reading(s, seen):
+            for f in seen:
+                state.check_time()
+                seen[f] = s.counts(s.find(f, flt))
         return {"release": s.ix.release, "window": q.window,
                 "frames": [{"frame": i, "sequence": f, **seen[f]} for i, f in enumerate(frames)],
                 "seconds": round(time.perf_counter() - t, 3)}
 
     @r.post("/structure")
+    @heavy
     def structure(q: StructureQuery):
         """Secondary structure at every residue of the sequence, over all windows that cover it. With `angles`, the
         distribution of each angle as well."""
@@ -314,12 +346,12 @@ def router(state):
         s.check_bins(q.bins)
         n = np.zeros((n_res, len(SS_CODES)), np.int64)
         turns = np.zeros((n_res, 2, q.bins if q.angles else 0), np.int64)
-        with state.slot():
-            check_size(s, frames)
-            where = {}
-            for i, f in enumerate(frames):
-                where.setdefault(f, []).append(i)
+        where = {}
+        for i, f in enumerate(frames):
+            where.setdefault(f, []).append(i)
+        with reading(s, where):
             for f, at in where.items():
+                state.check_time()
                 m = s.find(f, flt)
                 ss, t = s.ss_counts(m, w), s.profile(m, w, q.angles, q.bins) if q.angles else 0
                 for i in at:
@@ -332,18 +364,23 @@ def router(state):
         return {"release": s.ix.release, "residues": out}
 
     @r.post("/matches")
+    @heavy
     def matches(q: MatchQuery):
         """The matches of one window, a page at a time."""
         s, frames, flt = prepare(q)
         frag = frame_of(frames, q.frame)
-        with state.slot():
-            check_size(s, [frag])
+        with reading(s, [frag]):
             m = select(s, s.find(frag, flt), q.region, q.frame, len(frag))
-            page = Reader(s).matches(m[q.offset:q.offset + q.limit], len(frag))
+            page = m[q.offset:q.offset + q.limit]
+            if len(page) * len(frag) > cfg.max_page:
+                raise BadRequest(f"a page can hold {cfg.max_page:,} residues; use a limit of "
+                                 f"{cfg.max_page // len(frag)} or less for this window")
+            page = Reader(s).matches(page, len(frag))
         return {"release": s.ix.release, "frame": q.frame, "sequence": frag, "total": len(m), "offset": q.offset,
                 "matches": page}
 
     @r.post("/density")
+    @heavy
     def density(q: DensityQuery):
         """Angle distribution and secondary structure at one residue of the sequence."""
         s, frames, flt = prepare(q)
@@ -357,10 +394,10 @@ def router(state):
             if not 0 <= q.residue - q.frame < w:
                 raise BadRequest("that window does not contain the residue")
             use = [q.frame]
-        with state.slot():
-            check_size(s, [frames[i] for i in use])
+        with reading(s, [frames[i] for i in use]):
             total, fine, ss, n, points, found, parts, ss_in = 0, 0, 0, 0, [], [], [], 0
             for i in use:
+                state.check_time()
                 m, off = s.find(frames[i], flt), q.residue - i
                 vx, vy = s.angle(q.x, m, off), s.angle(q.y, m, off)
                 total = total + s.density(vx, vy, q.bins)
@@ -394,6 +431,10 @@ def router(state):
     @r.post("/export")
     def export(q: ExportQuery):
         """All matches with every field, one row per residue; or phi and psi only, in the layout of PDBMine 1."""
+        with state.exporting(), state.slot(5 * cfg.max_seconds):
+            return write_export(q)
+
+    def write_export(q):
         s, frames, flt = prepare(q)
         if q.format not in ("csv", "parquet", "v1"):
             raise BadRequest("format must be csv, parquet or v1")
@@ -410,32 +451,37 @@ def router(state):
 
         def v1_frames():
             """The same filters and region, but v1's one file per match."""
-            found = [(i, select(s, s.find(frames[i], flt), q.region, i, w)) for i in use]
-            n = sum(len(m) for _, m in found)
-            if n * w > cfg.max_v1_residues:
-                raise BadRequest(f"{n:,} matches of {w} residues are too many for the v1 format, which stops at "
-                                 f"{cfg.max_v1_residues:,} residues; add filters or export one window at a time")
+            found, n = [], 0
+            for i in use:
+                state.check_time()
+                found.append((i, select(s, s.find(frames[i], flt), q.region, i, w)))
+                n += len(found[-1][1])
+                if n * w > cfg.max_v1_residues or n > cfg.max_v1_files:
+                    raise BadRequest(f"too many matches for the v1 format, which stops at {cfg.max_v1_files:,} matches or "
+                                     f"{cfg.max_v1_residues:,} residues; add filters or export one window at a time")
             for i, m in found:
+                state.check_time()
                 names, tag, phi, psi = frame_matches(s, m, w)
                 yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])}", frames[i], i, [names[k] for k in tag],
                        phi.tolist(), psi.tolist())
         os.close(fd)
         try:
-            with state.slot():
-                check_size(s, [frames[i] for i in use])
+            with reading(s, [frames[i] for i in use]):
                 writer = None
                 if q.format == "v1":
                     text = "".join(q.sequence.split()).upper()
                     spelled = [text[k:k + q.code_length] for k in range(0, len(text), q.code_length)]
-                    write_tar(path, v1_frames())
+                    write_tar(path, v1_frames(), state.check_time)
                 for i in use if q.format != "v1" else ():
                     m = select(s, s.find(frames[i], flt), q.region, i, w)
                     rows += len(m) * w
                     if rows > cfg.max_export_rows:
                         raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
                                          "or export one window at a time")
-                    for at in range(0, max(len(m), 1), 20_000):
-                        part = m[at:at + 20_000]
+                    size = max(1, 140_000 // w)
+                    for at in range(0, max(len(m), 1), size):
+                        state.check_time()
+                        part = m[at:at + size]
                         cols = reader.table(part, w, i, i)
                         cols["match"] = pa.array(np.repeat(np.arange(at, at + len(part), dtype=np.int32), w))
                         t = pa.table(cols)
@@ -451,8 +497,7 @@ def router(state):
         media = {"csv": "text/csv", "parquet": "application/vnd.apache.parquet", "v1": "application/x-tar"}[q.format]
         part = (f"_{frames[q.frame][:20]}_window{q.frame + 1}" if q.frame is not None else "_all-windows") + \
             ("_region" if q.region else "") + ("_v1" if q.format == "v1" else "")
-        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{ext}",
-                            background=BackgroundTask(os.remove, path))
+        return Download(path, cfg.max_download, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{ext}")
 
     @r.post("/targets")
     def upload_targets(q: TargetUpload):
@@ -461,27 +506,15 @@ def router(state):
         return target_result(uid)
 
     @r.get("/targets/{uid}")
+    @heavy
     def target_result(uid: str):
         res, chains = targets.load(uid)
-        s = state.get()
-        a = s.a
-        order = np.argsort(a["chain_seq"], kind="stable")
-        by_seq = a["chain_seq"][order]
-        out = []
-        for t in res["targets"]:
-            best = {}
-            for seq, ident in t["hits"]:
-                for c in order[np.searchsorted(by_seq, seq):np.searchsorted(by_seq, seq, "right")]:
-                    e = str(s.ix.entry_ids[a["chain_entry"][c]])
-                    best[e] = max(best.get(e, 0), ident)
-            top = sorted(best.items(), key=lambda x: (-x[1], x[0]))
-            out.append({"name": t["name"], "length": t["length"], "entries": len(best),
-                        "closest": [{"entry": e, "identity": i} for e, i in top[:20]]})
+        entries = np.unique(state.get().a["chain_entry"][chains])
         return {"id": uid, "release": res["release"], "identity": res["identity"], "coverage": res["coverage"],
-                "excluded_chains": len(chains), "excluded_entries": len(np.unique(a["chain_entry"][chains])),
-                "targets": out}
+                "excluded_chains": len(chains), "excluded_entries": len(entries), "targets": res["targets"]}
 
     @r.get("/protein/{pdb_id}")
+    @heavy
     def protein(pdb_id: str, chain: str | None = None, conformers: str = "first", models: str = "first",
                 coordinates: bool = False, residues: bool = True):
         """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position.
@@ -506,8 +539,9 @@ def router(state):
             for run in runs[:1] if models == "first" else runs:
                 start, n = int(a["run_start"][run]), int(a["run_len"][run])
                 size += n
-                if size > 400_000:
-                    raise BadRequest("this entry is too large to return whole; ask for one chain")
+                state.check_time()
+                if size > cfg.max_page:
+                    raise BadRequest(f"more than {cfg.max_page:,} residues; ask for one chain or the first model")
                 pos = np.arange(start, start + n)
                 pos = pos[a["aa"][pos] >= LETTER0]
                 conf = np.full(len(pos), MAJOR if conformers == "major" else FIRST, np.int16)

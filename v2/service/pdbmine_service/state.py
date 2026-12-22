@@ -2,15 +2,19 @@
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from contextlib import contextmanager
 
 from .index import Index
-from .search import Searcher
+from .search import BadRequest, Searcher
 
 log = logging.getLogger("pdbmine.service")
 SAFE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+
+
+BUSY = "the server is busy; try again in a moment"
 
 
 class Busy(RuntimeError):
@@ -24,9 +28,14 @@ class State:
             raise ValueError("PDBMINE_WARM must be none, core or all")
         os.makedirs(cfg.results, exist_ok=True)
         self._lock = threading.Lock()
-        self._slots = threading.BoundedSemaphore(cfg.max_concurrent)
+        self._slots, self._waiting = threading.BoundedSemaphore(cfg.max_concurrent), 0
+        self._exports = threading.BoundedSemaphore(cfg.max_exports)
+        self._reading, self._room = 0, threading.Condition()
+        self._local = threading.local()
         self._checked = time.monotonic()
+        self._clear_unfinished()
         self.searcher = self._open()
+        threading.Thread(target=self._clean_hourly, daemon=True).start()
 
     def _open(self):
         ix = Index(os.path.join(self.cfg.index, "current"))
@@ -65,23 +74,90 @@ class State:
             self._lock.release()
 
     @contextmanager
-    def slot(self, wait=20):
-        if not self._slots.acquire(timeout=wait):
-            raise Busy("the server is busy; try again in a moment")
+    def slot(self, seconds=None, wait=20):
+        """A turn to do heavy work, for a limited time. The queue is short, so that waiting requests cannot take all
+        of the threads that also serve the pages."""
+        if not self._slots.acquire(blocking=False):
+            with self._room:
+                if self._waiting >= self.cfg.max_waiting:
+                    raise Busy(BUSY)
+                self._waiting += 1
+            try:
+                if not self._slots.acquire(timeout=wait):
+                    raise Busy(BUSY)
+            finally:
+                with self._room:
+                    self._waiting -= 1
+        self._local.until = time.monotonic() + (seconds or self.cfg.max_seconds)
         try:
             yield
         finally:
             self._slots.release()
 
+    def check_time(self):
+        """Call between steps of heavy work, inside `slot`."""
+        if time.monotonic() > self._local.until:
+            raise BadRequest("this takes too long; use a shorter sequence, a longer window or one window at a time")
+
+    @contextmanager
+    def reading(self, n, wait=20):
+        """Memory for n matches: all requests together stay under max_scan."""
+        with self._room:
+            if not self._room.wait_for(lambda: self._reading + n <= self.cfg.max_scan, wait):
+                raise Busy(BUSY)
+            self._reading += n
+        try:
+            yield
+        finally:
+            with self._room:
+                self._reading -= n
+                self._room.notify_all()
+
+    @contextmanager
+    def exporting(self):
+        if not self._exports.acquire(blocking=False):
+            raise Busy("other downloads are being prepared; try again in a moment")
+        try:
+            if self._size("export_") > self.cfg.max_disk:
+                raise Busy("too many downloads are in progress; try again in a few minutes")
+            yield
+        finally:
+            self._exports.release()
+
+    def _size(self, prefix):
+        n = 0
+        for d in os.scandir(self.cfg.results):
+            try:
+                n += d.stat().st_size if d.name.startswith(prefix) else 0
+            except FileNotFoundError:
+                pass
+        return n
+
     def result_path(self, uid, ext):
         """Path of a stored result, or None for anything that is not one of our ids."""
         return os.path.join(self.cfg.results, f"{uid}.{ext}") if SAFE_ID.match(uid) else None
+
+    def _clear_unfinished(self):
+        """Whatever a stopped service left behind: exports, and searches with the uploaded sequences."""
+        for d in list(os.scandir(self.cfg.results)):
+            if d.name.startswith("targets_") and d.is_dir(follow_symlinks=False):
+                shutil.rmtree(d.path, ignore_errors=True)
+            elif d.name.startswith("export_") or d.name.endswith(".targets.tmp"):
+                os.remove(d.path)
+
+    def _clean_hourly(self):
+        while True:
+            time.sleep(3600)
+            try:
+                self.clean_results()
+            except OSError:
+                log.exception("could not remove old results")
 
     def clean_results(self):
         limit = time.time() - self.cfg.results_days * 86400
         for d in os.scandir(self.cfg.results):
             try:
-                if d.is_file(follow_symlinks=False) and d.stat().st_mtime < limit:
+                if d.name.endswith(".targets") and d.stat().st_mtime < limit:
                     os.remove(d.path)
             except FileNotFoundError:
                 pass

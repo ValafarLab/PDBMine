@@ -1,12 +1,14 @@
 """Find every PDB chain similar to uploaded sequences, with MMseqs2.
 
-The result is a list of chains to leave out of searches. Only that list is kept, never the sequences.
+The result is a list of chains to leave out of searches. That list is kept with the names and lengths of the uploaded
+sequences, never the sequences themselves.
 """
 import hashlib
 import json
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -14,11 +16,12 @@ import time
 import uuid
 
 import numpy as np
+import pyarrow.csv as pacsv
 
 from .search import BadRequest
 
 log = logging.getLogger("pdbmine.service")
-MAX_TARGETS, MAX_LENGTH = 200, 10_000
+MAX_TARGETS, MAX_LENGTH, MAX_TOTAL = 200, 10_000, 100_000
 
 
 def parse_fasta(text):
@@ -43,6 +46,7 @@ def parse_fasta(text):
         if line.startswith(">"):
             flush()
             name, seq = (line[1:].split() or [f"sequence {len(out) + 1}"])[0][:80], []
+            name = name.encode("utf-8", "replace").decode()
         elif line and not line.startswith("#"):
             seq.append("".join(line.split()))
     flush()
@@ -50,6 +54,8 @@ def parse_fasta(text):
         raise BadRequest("no sequences found; paste or upload FASTA")
     if len(out) > MAX_TARGETS:
         raise BadRequest(f"at most {MAX_TARGETS} sequences at a time")
+    if sum(len(s) for _, s in out) > MAX_TOTAL:
+        raise BadRequest(f"at most {MAX_TOTAL:,} residues at a time")
     return out
 
 
@@ -60,7 +66,8 @@ class SearchFailed(RuntimeError):
 class Targets:
     def __init__(self, state):
         self.state, self.cfg = state, state.cfg
-        self._one = threading.Lock()        # one similarity search at a time
+        self._one = threading.Lock()        # one similarity search at a time,
+        self._queue = threading.BoundedSemaphore(4)     # and three waiting
 
     def available(self):
         return shutil.which(self.cfg.mmseqs) is not None
@@ -79,10 +86,18 @@ class Targets:
         return db
 
     def _run(self, *args, timeout=900):
-        r = subprocess.run([self.cfg.mmseqs, *map(str, args), "-v", "1"], capture_output=True, text=True,
-                           timeout=timeout)
-        if r.returncode:
-            log.error("mmseqs %s failed: %s", args[0], (r.stdout + r.stderr)[-2000:])
+        p = subprocess.Popen([self.cfg.mmseqs, *map(str, args), "-v", "1"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        try:
+            out, _ = p.communicate(timeout=timeout)
+        except BaseException as e:
+            os.killpg(p.pid, signal.SIGKILL)        # a search is a script with workers of its own
+            p.communicate()
+            if isinstance(e, subprocess.TimeoutExpired):
+                raise SearchFailed("the sequence search took too long; upload fewer sequences") from None
+            raise
+        if p.returncode:
+            log.error("mmseqs %s failed: %s", args[0], out[-2000:])
             raise SearchFailed("the sequence search failed")
 
     def search(self, fasta, identity=30, coverage=0.5):
@@ -94,21 +109,27 @@ class Targets:
             raise BadRequest("coverage must be between 0.1 and 1")
         seqs = parse_fasta(fasta)
         s = self.state.get()
-        digest = hashlib.sha256(json.dumps([s.ix.release, identity, coverage, seqs]).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps([2, s.ix.release, identity, coverage, seqs]).encode()).hexdigest()
         uid = str(uuid.uuid5(uuid.NAMESPACE_URL, digest))
         path = self.state.result_path(uid, "targets")
         if not os.path.exists(path):
-            if not self._one.acquire(timeout=120):
-                from .state import Busy
-                raise Busy("another similarity search is running; try again in a moment")
+            from .state import Busy
+            busy = "other similarity searches are running; try again in a moment"
+            if not self._queue.acquire(blocking=False):
+                raise Busy(busy)
             try:
-                self.state.clean_results()
-                hits = self._search(s, seqs, identity, coverage)
+                if not self._one.acquire(timeout=60):
+                    raise Busy(busy)
+                try:
+                    chains, found = self._search(s, seqs, identity, coverage)
+                finally:
+                    self._one.release()
             finally:
-                self._one.release()
+                self._queue.release()
             with open(path + ".tmp", "w") as f:
                 json.dump({"release": s.ix.release, "identity": identity, "coverage": coverage,
-                           "targets": [{"name": n, "length": len(q), "hits": h} for (n, q), h in zip(seqs, hits)]}, f)
+                           "chains": chains, "targets": [{"name": n, "length": len(q), **x}
+                                                         for (n, q), x in zip(seqs, found)]}, f)
             os.replace(path + ".tmp", path)
         os.utime(path)
         return uid
@@ -124,18 +145,36 @@ class Targets:
             self._run("search", os.path.join(d, "q"), db, os.path.join(d, "r"), os.path.join(d, "tmp"),
                       "-s", "7.5", "-e", "0.001", "--max-seqs", "20000", "--min-seq-id", identity / 100,
                       "--alignment-mode", "3", "--threads", self.cfg.mmseqs_threads,
-                      "--split-memory-limit", self.cfg.mmseqs_memory)
+                      "--split-memory-limit", self.cfg.mmseqs_memory, timeout=self.cfg.mmseqs_seconds)
             self._run("convertalis", os.path.join(d, "q"), db, os.path.join(d, "r"), os.path.join(d, "out.tsv"),
                       "--format-output", "query,target,fident,alnlen,qlen,tlen")
-            hits = [[] for _ in seqs]
-            with open(os.path.join(d, "out.tsv")) as f:
-                for line in f:
-                    qi, ti, ident, aln, ql, tl = line.split("\t")
-                    # Coverage of the shorter of the two, so a domain inside a longer chain still counts
-                    if int(aln) >= coverage * min(int(ql), int(tl)):
-                        hits[int(qi)].append([int(ti), round(100 * float(ident), 1)])
-        log.info("target search: %d sequences, %d hits, %.1f s", len(seqs), sum(map(len, hits)), time.time() - t)
-        return hits
+            names = ["query", "target", "ident", "aln", "qlen", "tlen"]
+            path = os.path.join(d, "out.tsv")
+            hit = {k: np.zeros(0, np.int64) for k in names} if not os.path.getsize(path) else {
+                k: v.to_numpy() for k, v in zip(names, pacsv.read_csv(
+                    path, pacsv.ReadOptions(column_names=names), pacsv.ParseOptions(delimiter="\t")).columns)}
+        # Coverage of the shorter of the two, so a domain inside a longer chain still counts
+        ok = hit["aln"] >= coverage * np.minimum(hit["qlen"], hit["tlen"])
+        query, target, ident = hit["query"][ok], hit["target"][ok], np.round(100 * hit["ident"][ok], 1)
+        order = np.argsort(s.a["chain_seq"], kind="stable")
+        by_seq = s.a["chain_seq"][order]
+        found = [self._closest(s, order, by_seq, target[query == i], ident[query == i]) for i in range(len(seqs))]
+        chains = np.flatnonzero(np.isin(s.a["chain_seq"], target)).tolist()
+        log.info("target search: %d sequences, %d hits, %.1f s", len(seqs), len(target), time.time() - t)
+        return chains, found
+
+    @staticmethod
+    def _closest(s, order, by_seq, seq, ident):
+        """How many entries hold one of the sequences found, and the 20 most similar."""
+        lo = np.searchsorted(by_seq, seq)
+        n = np.searchsorted(by_seq, seq, "right") - lo
+        at = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n) + np.repeat(lo, n)
+        entries, i = np.unique(s.a["chain_entry"][order[at]], return_inverse=True)
+        best = np.zeros(len(entries))
+        np.maximum.at(best, i, np.repeat(ident, n))
+        names = s.ix.entry_ids[entries]
+        top = np.lexsort((names, -best))[:20]
+        return {"entries": len(entries), "closest": [{"entry": str(names[k]), "identity": float(best[k])} for k in top]}
 
     def load(self, uid):
         """(result, chain indices to leave out)."""
@@ -145,7 +184,6 @@ class Targets:
         with open(path) as f:
             r = json.load(f)
         s = self.state.get()
-        if r["release"] != s.ix.release:
+        if r["release"] != s.ix.release or "chains" not in r:
             raise BadRequest("the database was updated after these sequences were uploaded; upload them again")
-        seqs = [h[0] for t in r["targets"] for h in t["hits"]]
-        return r, np.flatnonzero(np.isin(s.a["chain_seq"], seqs))
+        return r, np.array(r["chains"], np.int64)

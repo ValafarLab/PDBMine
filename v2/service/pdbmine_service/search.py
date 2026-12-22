@@ -1,5 +1,6 @@
 """Fragment search over an opened index: find, filter, and read out matches."""
 import datetime as dt
+import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass, field, fields
 from functools import cached_property
@@ -35,8 +36,13 @@ COMMON_NAMES = {
 ANGLES = ("phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4")
 CONFORMERS = ("first", "major", "all")
 FIRST, MAJOR = -1, -2            # conformation codes; >= 0 is an alternate label
-CHUNK = 200_000                  # matches read at a time
+CHUNK = 200_000                  # matches read at a time, for windows of up to 7 residues
 KEEP_MATCHES = 4_000_000         # matches kept from recent searches, about 72 MB
+
+
+def chunk(w):
+    """How many matches of w residues to read at a time."""
+    return CHUNK * 7 // max(w, 7)
 
 
 class NotFound(LookupError):
@@ -95,11 +101,21 @@ class Filters:
     exclude_modified: bool = False
     ids_missing: tuple = field(default=(), compare=False)
 
-    def chain_part(self):
-        """The fields that decide which chains are kept."""
+    @cached_property
+    def chain_key(self):
+        """Stands for the fields that decide which chains are kept."""
         skip = {"models", "conformers", "max_bfactor", "min_occupancy", "exclude_modified", "nonredundant",
                 "ids_missing"}
-        return tuple((f.name, getattr(self, f.name)) for f in fields(self) if f.name not in skip)
+        return self._digest(skip)
+
+    @cached_property
+    def key(self):
+        """Stands for all the fields. Lists of ids can be long, so caches keep this and not the filters."""
+        return self._digest({"ids_missing"})
+
+    def _digest(self, skip):
+        return hashlib.sha256(repr([(f.name, getattr(self, f.name)) for f in fields(self)
+                                    if f.name not in skip]).encode("utf-8", "backslashreplace")).digest()
 
 
 class Matches:
@@ -199,7 +215,7 @@ class Searcher:
     def find(self, seq, flt=Filters()):
         """All matches of `seq` that pass the filters, in database order. Recent ones are kept, because one search
         on the website asks for the same matches several times. Do not change the arrays."""
-        key = seq, flt
+        key = seq, flt.key
         with self._lock:
             if key in self._found:
                 self._found.move_to_end(key)
@@ -242,14 +258,15 @@ class Searcher:
 
     def _verify(self, pos, conf, codes):
         m = Matches(pos, conf, pos)      # runs are not known yet and not needed
-        ok = np.concatenate([(self.read("aa", m[i:i + CHUNK], len(codes)) == codes).all(axis=1)
-                             for i in range(0, len(pos), CHUNK)] or [np.zeros(0, bool)])
+        size = chunk(len(codes))
+        ok = np.concatenate([(self.read("aa", m[i:i + size], len(codes)) == codes).all(axis=1)
+                             for i in range(0, len(pos), size)] or [np.zeros(0, bool)])
         return pos[ok], conf[ok]
 
     # ---------------------------------------------------------- filtering ---
     def chain_mask(self, flt):
         """Chains kept by the entry- and chain-level filters."""
-        key = flt.chain_part()
+        key = flt.chain_key
         with self._lock:
             if key in self._chain_masks:
                 self._chain_masks.move_to_end(key)
@@ -333,8 +350,9 @@ class Searcher:
         m = m[keep]
         if flt.max_bfactor is not None or flt.min_occupancy is not None or flt.exclude_modified:
             ok = np.ones(len(m), bool)
-            for i in range(0, len(m), CHUNK):
-                part, k = m[i:i + CHUNK], ok[i:i + CHUNK]
+            size = chunk(w)
+            for i in range(0, len(m), size):
+                part, k = m[i:i + size], ok[i:i + size]
                 if flt.max_bfactor is not None:
                     k &= (self.read("bfactor", part, w) <= flt.max_bfactor).all(axis=1)
                 if flt.min_occupancy is not None:
@@ -442,8 +460,8 @@ class Searcher:
     def ss_counts(self, m, w):
         """Secondary structure composition at each position of the fragment."""
         n = np.zeros((w, len(SS_CODES)), np.int64)
-        for i in range(0, len(m), CHUNK):
-            ss = self.read("ss", m[i:i + CHUNK], w)
+        for i in range(0, len(m), chunk(w)):
+            ss = self.read("ss", m[i:i + chunk(w)], w)
             for j in range(w):
                 n[j] += np.bincount(ss[:, j], minlength=len(SS_CODES))
         return n
@@ -473,8 +491,8 @@ class Searcher:
         if any(a not in ANGLES for a in angles):
             raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
         n = np.zeros((w, 2, bins), np.int64)
-        for i in range(0, len(m), CHUNK):
-            v = [self.read(a, m[i:i + CHUNK], w).astype(np.int64) for a in angles]
+        for i in range(0, len(m), chunk(w)):
+            v = [self.read(a, m[i:i + chunk(w)], w).astype(np.int64) for a in angles]
             ok = (v[0] > -32768) & (v[1] > -32768)
             for k in range(2):
                 b = ((v[k] + 18000) % 36000) // (36000 // bins)

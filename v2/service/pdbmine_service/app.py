@@ -45,6 +45,29 @@ class Headers:
         await self.app(scope, receive, with_headers if scope["type"] == "http" else send)
 
 
+class ClientLimit:
+    """Refuse an address that already has many API requests in progress, downloads included."""
+
+    def __init__(self, app, limit):
+        self.app, self.limit, self.active = app, limit, {}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or "/api/" not in scope["path"]:
+            return await self.app(scope, receive, send)
+        # The proxy appends the address it saw; anything before that was sent by the visitor
+        via = [v for k, v in scope["headers"] if k == b"x-forwarded-for"]
+        who = via[-1].rsplit(b",", 1)[-1].strip() if via else (scope.get("client") or ("",))[0]
+        if self.active.get(who, 0) >= self.limit:
+            return await JSONResponse({"error": "too many requests at once; wait for some to finish"}, 429)(scope, receive, send)
+        self.active[who] = self.active.get(who, 0) + 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.active[who] -= 1
+            if not self.active[who]:
+                del self.active[who]
+
+
 class BodyLimit:
     """Refuse oversized request bodies, whether or not they declare their length."""
 
@@ -81,6 +104,7 @@ def create_app(cfg=None):
     app = FastAPI(title="PDBMine", version=__version__, root_path=cfg.root_path, docs_url=None, redoc_url=None)
     app.state.pdbmine = state
     app.add_middleware(BodyLimit, limit=cfg.max_body)
+    app.add_middleware(ClientLimit, limit=cfg.max_per_client)
     app.add_middleware(Headers)
     app.include_router(v2.router(state))
 
@@ -98,11 +122,11 @@ def create_app(cfg=None):
     @app.exception_handler(RequestValidationError)
     def invalid(_, e):
         first = e.errors()[0]
-        where = ".".join(str(x) for x in first["loc"] if x != "body")
+        where = ".".join(str(x) for x in first["loc"] if x != "body")[:200].encode("utf-8", "replace").decode()
         return JSONResponse({"error": f"{where}: {first['msg']}" if where else first["msg"]}, 400)
 
     @app.get("/healthz", include_in_schema=False)
-    def health():
+    async def health():         # answers even when every thread is busy
         return {"status": "ok", "release": state.get().ix.release}
 
     @app.get("/", include_in_schema=False)
