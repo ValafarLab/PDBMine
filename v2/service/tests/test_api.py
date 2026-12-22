@@ -158,6 +158,8 @@ def test_v2_export_equals_matches(c, setup):
                     assert (rows[at][k] == "") == (v is None)
                 assert r["altloc"] == m["residues"]["altloc"][j] and r["residue"] == m["residues"]["name"][j]
                 at += 1
+    assert "_all-windows." in x.headers["content-disposition"]
+    assert "_TTCC_window1." in c.post("/v2/api/export", json={**q, "frame": 0}).headers["content-disposition"]
     empty = c.post("/v2/api/export", json={"sequence": "WWWWWW", "window": 6})
     assert empty.status_code == 200 and len(empty.text.splitlines()) == 1
     assert not [f for f in os.listdir(setup[2] / "results") if f.startswith("export_")]
@@ -242,3 +244,46 @@ def test_pages_and_headers(c):
     assert "cdn." not in c.get("/docs").text
     assert c.get("/web/../app.py").status_code == 404 and c.get("/web/%2e%2e/app.py").status_code == 404
     assert c.get("/v2/api/info").headers["x-content-type-options"] == "nosniff"
+
+
+def test_region(c):
+    q = {"sequence": "TLTGK", "window": 4}
+    whole = c.post("/v2/api/matches", json={**q, "frame": 0}).json()["matches"]
+
+    def inside(v, lo, hi):
+        return v is not None and (lo <= v < hi if lo < hi else v >= lo or v < hi)
+    some = 0
+    for x, y, xr, yr in (("phi", "psi", [-120, -60], [-60, 160]), ("phi", "psi", [100, -70], [-180, 180]),
+                         ("chi1", "phi", [150, -60], [-180, 0])):
+        region = {"residue": 1, "x": x, "y": y, "x_range": xr, "y_range": yr}
+        want = [m for m in whole if inside(m["residues"][x][1], *xr) and inside(m["residues"][y][1], *yr)]
+        some += 0 < len(want) < len(whole)
+        got = c.post("/v2/api/matches", json={**q, "frame": 0, "region": region}).json()
+        assert got["matches"] == want and got["total"] == len(want)
+        d = c.post("/v2/api/density", json={**q, "frame": 0, "residue": 1, "x": x, "y": y, "region": region}).json()
+        assert d["selected"]["matches"] == len(want) and d["matches"] == len(whole)
+        assert sum(d["selected"]["ss"].values()) + d["selected"]["ss_missing"] == len(want)
+        assert d["selected"]["entries"] == len({m["entry"] for m in want})
+        both = c.post("/v2/api/density", json={**q, "residue": 1, "region": region}).json()["selected"]["matches"]
+        rows = list(csv.DictReader(io.StringIO(c.post("/v2/api/export", json={**q, "region": region}).text)))
+        assert len(rows) == 4 * both
+    assert some >= 2
+    bad = {"residue": 4, "x_range": [0, 1], "y_range": [0, 1]}
+    assert c.post("/v2/api/matches", json={**q, "frame": 0, "region": bad}).status_code == 400
+    for xr in ([5, 5], [0, 200]):
+        assert c.post("/v2/api/matches", json={**q, "region": {**bad, "residue": 0, "x_range": xr}}).status_code == 400
+    assert c.post("/v2/api/export", json={**q, "region": {**bad, "residue": 9}}).status_code == 400
+
+
+def test_points_and_structure(c):
+    q = {"sequence": "TLTGK", "window": 4}
+    d = c.post("/v2/api/density", json={**q, "residue": 2, "points": 5000}).json()
+    pages = [c.post("/v2/api/matches", json={**q, "frame": f}).json()["matches"] for f in (0, 1)]
+    want = [[m["residues"]["phi"][2 - f], m["residues"]["psi"][2 - f]] for f in (0, 1) for m in pages[f]]
+    assert d["points"] == [p for p in want if None not in p] and len(d["points"]) == d["with_angles"] > 5
+    assert c.post("/v2/api/density", json={**q, "residue": 2, "points": 5}).json()["points"] is None
+    s = c.post("/v2/api/structure", json=q).json()["residues"]
+    assert len(s) == 5
+    for i, r in enumerate(s):
+        one = c.post("/v2/api/density", json={**q, "residue": i}).json()
+        assert (r["ss"], r["ss_missing"]) == (one["ss"], one["ss_missing"])

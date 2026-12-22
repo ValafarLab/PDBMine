@@ -22,14 +22,28 @@ export function toParams(q) {
   }
   return p;
 }
+const LEVELS = [100, 95, 90, 70, 50, 30];
+const VALID = {
+  before: v => /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)), date_field: v => ["release", "deposition"].includes(v),
+  conformers: v => ["first", "major", "all"].includes(v), models: v => ["first", "all"].includes(v),
+  nonredundant: v => LEVELS.includes(v), exclude_identity: v => LEVELS.includes(v), w: v => Number.isInteger(v) && v >= 1 && v <= 100,
+  max_resolution: v => v > 0, max_r_free: v => v > 0, max_bfactor: v => v >= 0, min_occupancy: v => v >= 0 && v <= 1,
+};
+// Anything in the address that is not a valid value is left out
 export function fromParams(p) {
+  const q = read(p);
+  for (const [k, ok] of Object.entries(VALID)) if (q[k] !== DEFAULTS[k] && !ok(q[k])) q[k] = DEFAULTS[k];
+  q.organisms = q.organisms.filter(o => /^\d+$/.test(o.id));
+  return q;
+}
+function read(p) {
   const q = copy(DEFAULTS);
   for (const [k, v] of p) {
     if (k === "taxonomy") q.organisms = v.split(",").filter(Boolean).map(id => ({ id, name: "taxonomy " + id, unnamed: true }));
     else if (k === "targets") q.targets = { id: v };
     else if (!(k in DEFAULTS) || k === "organisms") continue;
     else if (LISTS.includes(k)) q[k] = v.split(",").filter(Boolean);
-    else if (NUMBERS.includes(k)) q[k] = Number.isFinite(parseFloat(v)) ? parseFloat(v) : DEFAULTS[k];
+    else if (NUMBERS.includes(k)) q[k] = v.trim() && Number.isFinite(Number(v)) ? Number(v) : DEFAULTS[k];
     else if (k === "exclude_modified") q[k] = v === "1";
     else q[k] = v;
   }

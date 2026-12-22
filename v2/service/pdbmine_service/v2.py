@@ -53,11 +53,21 @@ class Query(Strict):
     filters: FilterModel = FilterModel()
 
 
+class Region(Strict):
+    """Keep the matches whose angles at one residue lie in a rectangle of the plot."""
+    residue: int = Field(ge=0, description="Residue of the sequence, counted from 0")
+    x: str = "phi"
+    y: str = "psi"
+    x_range: tuple[float, float] = Field(description="From, to, in degrees; [170, -170] crosses 180")
+    y_range: tuple[float, float]
+
+
 class FrameQuery(Query):
     frame: int = Field(0, ge=0, description="Which window of the sequence, counted from 0")
 
 
 class MatchQuery(FrameQuery):
+    region: Region | None = None
     offset: int = Field(0, ge=0)
     limit: int = Field(50, ge=1, le=1000)
 
@@ -68,10 +78,13 @@ class DensityQuery(Query):
     x: str = "phi"
     y: str = "psi"
     bins: int = 72
+    points: int = Field(0, ge=0, le=5000, description="Also list the angle pairs, when there are at most this many")
+    region: Region | None = Field(None, description="Also count the matches in this region, as `selected`")
 
 
 class ExportQuery(Query):
     frame: int | None = Field(None, ge=0, description="One window; left out, all of them")
+    region: Region | None = Field(None, description="Leaves out the windows that do not contain its residue")
     format: str = "csv"
 
 
@@ -233,6 +246,16 @@ def router(state):
         if n > cfg.max_scan:
             raise BadRequest(f"this would read {n:,} fragments; use a longer window")
 
+    def select(s, m, region, frame, w):
+        if region is None:
+            return m
+        if not 0 <= region.residue - frame < w:
+            raise BadRequest("that window does not contain the residue of the region")
+        return m[s.in_region(m, region.residue - frame, region.x, region.y, region.x_range, region.y_range)]
+
+    def composition(ss):
+        return {"ss": {c: int(k) for c, k in zip(SS_CODES[1:], ss[1:]) if k}, "ss_missing": int(ss[0])}
+
     @r.get("/info")
     def info():
         s = state.get()
@@ -271,6 +294,18 @@ def router(state):
                 "frames": [{"frame": i, "sequence": f, **seen[f]} for i, f in enumerate(frames)],
                 "seconds": round(time.perf_counter() - t, 3)}
 
+    @r.post("/structure")
+    def structure(q: Query):
+        """Secondary structure at every residue of the sequence, over all windows that cover it."""
+        s, frames, flt = prepare(q)
+        with state.slot():
+            check_size(s, frames)
+            seen = {f: s.ss_counts(s.find(f, flt), q.window) for f in dict.fromkeys(frames)}
+        n = np.zeros((len(frames) + q.window - 1, len(SS_CODES)), np.int64)
+        for i, f in enumerate(frames):
+            n[i:i + q.window] += seen[f]
+        return {"release": s.ix.release, "residues": [composition(x) for x in n]}
+
     @r.post("/matches")
     def matches(q: MatchQuery):
         """The matches of one window, a page at a time."""
@@ -278,7 +313,7 @@ def router(state):
         frag = frame_of(frames, q.frame)
         with state.slot():
             check_size(s, [frag])
-            m = s.find(frag, flt)
+            m = select(s, s.find(frag, flt), q.region, q.frame, len(frag))
             page = Reader(s).matches(m[q.offset:q.offset + q.limit], len(frag))
         return {"release": s.ix.release, "frame": q.frame, "sequence": frag, "total": len(m), "offset": q.offset,
                 "matches": page}
@@ -299,15 +334,31 @@ def router(state):
             use = [q.frame]
         with state.slot():
             check_size(s, [frames[i] for i in use])
-            total, ss, n = 0, 0, 0
+            total, ss, n, points, parts, ss_in = 0, 0, 0, [], [], 0
             for i in use:
                 m, off = s.find(frames[i], flt), q.residue - i
-                total = total + s.density(m, off, q.x, q.y, q.bins)
+                vx, vy = s.angle(q.x, m, off), s.angle(q.y, m, off)
+                total = total + s.density(vx, vy, q.bins)
                 ss = ss + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
                 n += len(m)
-        return {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n,
-                "x": q.x, "y": q.y, "bins": q.bins, "with_angles": int(total.sum()), "counts": total.tolist(),
-                "ss": {c: int(k) for c, k in zip(SS_CODES[1:], ss[1:]) if k}, "ss_missing": int(ss[0])}
+                if q.points and total.sum() <= q.points:
+                    ok = (vx > -32768) & (vy > -32768)
+                    points += np.stack([vx[ok], vy[ok]], axis=1).tolist()
+                if q.region and 0 <= q.region.residue - i < w:
+                    m = select(s, m, q.region, i, w)
+                    parts.append(m)
+                    ss_in = ss_in + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
+            pairs = int(total.sum())
+            out = {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n, "x": q.x,
+                   "y": q.y, "bins": q.bins, "with_angles": pairs, "counts": total.tolist(), **composition(ss)}
+            if q.points:
+                out["points"] = [[a / 100, b / 100] for a, b in points] if pairs <= q.points else None
+            if q.region:
+                if not parts:
+                    raise BadRequest("no window contains both residues")
+                both = Matches(*(np.concatenate([getattr(m, k) for m in parts]) for k in Matches.__slots__))
+                out["selected"] = {**s.counts(both), **composition(ss_in)}
+        return out
 
     @r.post("/export")
     def export(q: ExportQuery):
@@ -318,6 +369,10 @@ def router(state):
         use = range(len(frames)) if q.frame is None else [q.frame]
         if q.frame is not None:
             frame_of(frames, q.frame)
+        if q.region is not None and q.frame is None:
+            use = [i for i in use if 0 <= q.region.residue - i < q.window]
+            if not use:
+                raise BadRequest(f"the sequence has {len(frames) + q.window - 1} residues, counted from 0")
         w, reader, rows = q.window, Reader(s), 0
         fd, path = tempfile.mkstemp(prefix="export_", suffix="." + q.format, dir=cfg.results)
         os.close(fd)
@@ -326,7 +381,7 @@ def router(state):
                 check_size(s, [frames[i] for i in use])
                 writer = None
                 for i in use:
-                    m = s.find(frames[i], flt)
+                    m = select(s, s.find(frames[i], flt), q.region, i, w)
                     rows += len(m) * w
                     if rows > cfg.max_export_rows:
                         raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
@@ -345,7 +400,9 @@ def router(state):
             os.remove(path)
             raise
         media = "text/csv" if q.format == "csv" else "application/vnd.apache.parquet"
-        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}.{q.format}",
+        part = (f"_{frames[q.frame][:20]}_window{q.frame + 1}" if q.frame is not None else "_all-windows") + \
+            ("_region" if q.region else "")
+        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{q.format}",
                             background=BackgroundTask(os.remove, path))
 
     @r.post("/targets")

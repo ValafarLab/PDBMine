@@ -36,6 +36,7 @@ ANGLES = ("phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4")
 CONFORMERS = ("first", "major", "all")
 FIRST, MAJOR = -1, -2            # conformation codes; >= 0 is an alternate label
 CHUNK = 200_000                  # matches read at a time
+KEEP_MATCHES = 4_000_000         # matches kept from recent searches, about 72 MB
 
 
 class NotFound(LookupError):
@@ -129,6 +130,7 @@ class Searcher:
         # Alternates with a different residue type, where the sequence itself changes
         self.het = np.flatnonzero(a["alt_aa"] != a["aa"][self.alt_pos])
         self._chain_masks, self._lock = OrderedDict(), Lock()
+        self._found, self._n_found = OrderedDict(), 0
 
     # ------------------------------------------------------------ finding ---
     def _prefix(self, rank, k):
@@ -195,7 +197,24 @@ class Searcher:
         return p[ok], r[ok]
 
     def find(self, seq, flt=Filters()):
-        """All matches of `seq` that pass the filters, in database order."""
+        """All matches of `seq` that pass the filters, in database order. Recent ones are kept, because one search
+        on the website asks for the same matches several times. Do not change the arrays."""
+        key = seq, flt
+        with self._lock:
+            if key in self._found:
+                self._found.move_to_end(key)
+                return self._found[key]
+        m = self._find(seq, flt)
+        if len(m) <= KEEP_MATCHES // 4:
+            with self._lock:
+                if key not in self._found:
+                    self._found[key] = m
+                    self._n_found += len(m) + 100
+                while self._n_found > KEEP_MATCHES:
+                    self._n_found -= len(self._found.popitem(last=False)[1]) + 100
+        return m
+
+    def _find(self, seq, flt):
         codes = encode(seq)
         w = len(codes)
         pos = self._positions(codes)
@@ -419,19 +438,28 @@ class Searcher:
                 n[j] += np.bincount(ss[:, j], minlength=len(SS_CODES))
         return n
 
-    def density(self, m, offset, x="phi", y="psi", bins=72):
-        """Counts of (x, y) angle pairs at one position of the fragment. Row = y bin, column = x bin."""
-        if x not in ANGLES or y not in ANGLES:
+    def angle(self, name, m, offset):
+        """One angle at one position of the fragment, in hundredths of a degree; -32768 where undefined."""
+        if name not in ANGLES:
             raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
+        out = [self.read(name, Matches(m.pos[i:i + CHUNK] + offset, m.conf[i:i + CHUNK], m.run[i:i + CHUNK]), 1)[:, 0]
+               for i in range(0, len(m), CHUNK)]
+        return np.concatenate(out).astype(np.int64) if out else np.zeros(0, np.int64)
+
+    def in_region(self, m, offset, x, y, x_range, y_range):
+        """Which matches have both angles in the ranges, start included and end not. A range may cross 180."""
+        keep = np.ones(len(m), bool)
+        for name, (lo, hi) in ((x, x_range), (y, y_range)):
+            if not (-180 <= lo <= 180 and -180 <= hi <= 180) or lo == hi:
+                raise BadRequest("a range must be two different angles between -180 and 180")
+            v, lo, hi = self.angle(name, m, offset), round(lo * 100), round(hi * 100)
+            keep &= (v > -32768) & ((v - lo) % 36000 < ((hi - lo) % 36000 or 36000))
+        return keep
+
+    def density(self, vx, vy, bins=72):
+        """Counts of (x, y) angle pairs. Row = y bin, column = x bin."""
         if not (4 <= bins <= 360 and 360 % bins == 0):
             raise BadRequest("bins must divide 360 and be between 4 and 360")
-        size = 36000 // bins
-        h = np.zeros(bins * bins, np.int64)
-        for i in range(0, len(m), CHUNK):
-            part = m[i:i + CHUNK]
-            at = Matches(part.pos + offset, part.conf, part.run)
-            vx, vy = (self.read(k, at, 1)[:, 0].astype(np.int64) for k in (x, y))
-            ok = (vx > -32768) & (vy > -32768)
-            bx, by = (((v[ok] + 18000) % 36000) // size for v in (vx, vy))     # +180 and -180 are one angle
-            h += np.bincount(by * bins + bx, minlength=bins * bins)
-        return h.reshape(bins, bins)
+        ok = (vx > -32768) & (vy > -32768)
+        bx, by = (((v[ok] + 18000) % 36000) // (36000 // bins) for v in (vx, vy))     # +180 and -180 are one angle
+        return np.bincount(by * bins + bx, minlength=bins * bins).reshape(bins, bins)

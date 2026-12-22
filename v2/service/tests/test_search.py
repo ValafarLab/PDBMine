@@ -174,7 +174,7 @@ def test_filters(s, release):
 
 def test_density_counts_every_pair(s):
     m = s.find("GA")
-    h = s.density(m, 1)
+    h = s.density(s.angle("phi", m, 1), s.angle("psi", m, 1))
     phi, psi = s.values("phi", m, 2)[:, 1], s.values("psi", m, 2)[:, 1]
     ok = ~np.isnan(phi) & ~np.isnan(psi)
     assert h.shape == (72, 72) and h.sum() == ok.sum() > 0
