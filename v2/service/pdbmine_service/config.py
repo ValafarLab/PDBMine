@@ -19,7 +19,6 @@ class Config:
     max_window: int = _int("PDBMINE_MAX_WINDOW", 100)
     max_scan: int = _int("PDBMINE_MAX_SCAN", 30_000_000)                   # matches looked at by one request
     max_v1_residues: int = _int("PDBMINE_MAX_V1_RESIDUES", 5_000_000)      # residues in one v1 result
-    max_v1_matches: int = _int("PDBMINE_MAX_V1_MATCHES", 100_000)         # files in one v1-format export
     max_export_rows: int = _int("PDBMINE_MAX_EXPORT_ROWS", 5_000_000)
     max_body: int = _int("PDBMINE_MAX_BODY", 1_000_000)                    # bytes
     mmseqs: str = os.environ.get("PDBMINE_MMSEQS", "mmseqs")

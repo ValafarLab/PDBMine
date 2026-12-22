@@ -26,7 +26,6 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 | `PDBMINE_MAX_CONCURRENT` | 4 | heavy requests at once; others wait up to 20 s, then get 503 |
 | `PDBMINE_MAX_SCAN` | 30,000,000 | fragments one request may read |
 | `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export or v1 result |
-| `PDBMINE_MAX_V1_MATCHES` | 100,000 | matches in one export in the v1 layout, which has a file for each |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long v1 results and target lists are kept |
 
 The remaining limits are in `pdbmine_service/config.py`. There is no login or per-client rate limit: put it behind a

@@ -316,8 +316,8 @@ def test_export_in_v1_layout(c, setup):
         assert want, extra
         assert sorted((int(d[:3]), *f.rsplit("_", 1)[0].split("_")) for d, f in have) == want
     state = setup[1]
-    old, state.cfg.max_v1_matches = state.cfg.max_v1_matches, 3
+    old, state.cfg.max_v1_residues = state.cfg.max_v1_residues, 3
     r = c.post("/v2/api/export", json=q)
-    state.cfg.max_v1_matches = old
+    state.cfg.max_v1_residues = old
     assert r.status_code == 400 and "too many for the v1 format" in r.json()["error"]
     assert not [f for f in os.listdir(setup[2] / "results") if f.startswith("export_")]

@@ -387,9 +387,9 @@ def router(state):
             """The same filters and region, but v1's one file per match."""
             found = [(i, select(s, s.find(frames[i], flt), q.region, i, w)) for i in use]
             n = sum(len(m) for _, m in found)
-            if n > cfg.max_v1_matches or n * w > cfg.max_v1_residues:
-                raise BadRequest(f"{n:,} matches are too many for the v1 format, which has a file for each; add filters, "
-                                 "export one window at a time, or use CSV")
+            if n * w > cfg.max_v1_residues:
+                raise BadRequest(f"{n:,} matches of {w} residues are too many for the v1 format, which stops at "
+                                 f"{cfg.max_v1_residues:,} residues; add filters or export one window at a time")
             for i, m in found:
                 names, tag, phi, psi = frame_matches(s, view_of(s), m, w)
                 yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])}", frames[i], i, [names[k] for k in tag],
