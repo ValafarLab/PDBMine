@@ -67,9 +67,11 @@ export function cleanSequence(text) {
   if (lines.filter(l => l.startsWith(">")).length > 1) return { error: "There is more than one sequence. Enter one at a time." };
   const body = lines.filter(l => !l.startsWith(">")).join(" ").trim();
   if (!body) return { error: "Enter a sequence." };
-  const words = body.toUpperCase().split(/[\s-]+/).filter(Boolean);
+  // "MetGlnIle" is three residues; "METGLNILE" could be nine, and is read as nine
+  const spaced = /^(?:[A-Z][a-z]{2}[\s-]*)+$/.test(body) ? body.replace(/[A-Z]/g, " $&") : body;
+  const words = spaced.toUpperCase().split(/[\s-]+/).filter(Boolean);
   const three = Object.fromEntries(Object.entries(THREE).map(([k, v]) => [v.toUpperCase(), k]));
-  if (words.length > 1 && words.every(w => three[w])) return { seq: words.map(w => three[w]).join("") };
+  if ((words.length > 1 || spaced !== body) && words.every(w => three[w])) return { seq: words.map(w => three[w]).join("") };
   const seq = body.replace(/\s+/g, "").replace(/\*$/, "").toUpperCase();
   const bad = seq.search(/[^A-Z]/);
   if (bad >= 0) return { error: `The sequence may only contain letters. Found ${seq[bad]} at position ${bad + 1}.` };

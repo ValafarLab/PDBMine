@@ -1,6 +1,6 @@
 // Routing and the pages.
 import { ANGLES, SS, copyText, deg, getJson, groupOf, h, info, methodName, minus, num, organism, pager, plural, problem, replace,
-  residueName, save, structureBar } from "./ui.js";
+  residueName, save, say, structureBar } from "./ui.js";
 import { searchPage } from "./search.js";
 import { anglePlot } from "./plot.js";
 
@@ -16,6 +16,7 @@ async function route() {
   leave.abort();
   leave = new AbortController();
   document.querySelectorAll("dialog").forEach(d => d.close());
+  say("");
   const [path, search] = (location.hash.slice(1) || "/").split("?"), params = new URLSearchParams(search);
   const [, page, raw] = path.split("/");
   document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === (page && page !== "results" ? page : "search") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));

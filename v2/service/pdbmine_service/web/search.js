@@ -21,7 +21,7 @@ async function complete(q, signal) {
 
 export async function searchPage(main, params, signal, go) {
   document.title = "PDBMine";
-  if (!params.has("seq") && last) params = new URLSearchParams(last);
+  if (!params.has("seq") && last && !document.getElementById("seq")) params = new URLSearchParams(last);
   const i = await info();
   if (signal.aborted) return;
   let q = fromParams(params);
@@ -60,18 +60,17 @@ export async function searchPage(main, params, signal, go) {
       delta = res && !st.box && figure ? { key: selKey(st), from: figure.matches } : null;
       q = { ...n, seq: q.seq, w: q.w };
       drawSentence(removed && "edit-" + removed);
-      update(0, true);
+      update(0);
     }));
     if (focus) (sentenceBox.querySelector(`[data-key="${CSS.escape(focus)}"]`) || sentenceBox.querySelector('[data-key="all"]')).focus({ preventScroll: true });
   };
   // Waits, then runs; a newer change replaces an older one
-  function update(wait, pushes) {
+  function update(wait) {
     clearTimeout(timer);
     runCtl.abort();
-    push ||= pushes;
     if (wait) { tell("Waiting"); timer = setTimeout(run, wait); } else run();
   }
-  const pause = ms => update(Math.min(want, seq.value.trim().length) < 4 ? 1000 : ms, false);
+  const pause = ms => update(Math.min(want, seq.value.trim().length) < 4 ? 1000 : ms);
 
   function readQuery(strict) {
     const text = seq.value;
@@ -83,7 +82,6 @@ export async function searchPage(main, params, signal, go) {
     if (flag(seq, seqError, r.error || (r.seq.length > max ? `${plural(r.seq.length, "residue")}; the limit is ${num(max)}.` : ""))) return false;
     if (flag(w, wError, w.value.trim() && Number.isInteger(size) && size >= 1 && size <= i.limits.window ? "" : `Enter a whole number from 1 to ${i.limits.window}.`)) return false;
     q.w = Math.min(want, r.seq.length);
-    if (r.seq !== q.seq) push = true;
     q.seq = r.seq;
     slider.max = Math.min(i.limits.window, r.seq.length);
     slider.value = q.w;
@@ -97,12 +95,8 @@ export async function searchPage(main, params, signal, go) {
     runCtl.abort();
     runCtl = new AbortController();
     const mine = runCtl.signal;
-    if (!readQuery(strict)) { push = false; return tell(""); }
-    if (same()) { push = false; tell(want > q.w ? `Window set to ${q.w}.` : ""); return; }
-    if (res && res.q.seq !== q.seq) { st.r = st.f = st.box = st.pin = null; st.all = true; delta = null; }
-    st.offset = 0;
-    remember(push);
-    push = false;
+    if (!readQuery(strict)) { work.removeAttribute("aria-busy"); return tell(""); }
+    if (same()) { work.removeAttribute("aria-busy"); tell(want > q.w ? `Window set to ${q.w}.` : ""); return; }
     tell("Updating");
     work.setAttribute("aria-busy", "true");
     const query = copy(q);
@@ -113,6 +107,10 @@ export async function searchPage(main, params, signal, go) {
       const body = toBody(q, i.options.methods);
       const [found, structure] = await Promise.all([getJson("search", body, mine), getJson("structure", body, mine)]);
       if (mine.aborted || signal.aborted) return;
+      if (res && res.q.seq !== query.seq) { st.r = st.f = st.box = st.pin = null; st.all = true; delta = null; }
+      st.offset = 0;
+      // Back returns to the previous sequence or filters; a new window size alone adds no step
+      push = !!res && JSON.stringify({ ...res.body, window: 0 }) !== JSON.stringify({ ...body, window: 0 });
       res = { q: query, body, frames: found.frames, structure: structure.residues, N: query.seq.length, W: query.w, F: found.frames.length, cache: new Map() };
       work.removeAttribute("aria-busy");
       tell(want > q.w ? `Window set to ${q.w}.` : "");
@@ -128,7 +126,7 @@ export async function searchPage(main, params, signal, go) {
     const prefix = res ? "Showing the previous results. " : "";
     if (/longer window/.test(e.message)) { flag(w, wError, e.message); return tell(prefix.trim(), null); }
     if (/target/i.test(e.message) && q.targets) {
-      return tell(prefix + e.message, h("button", { class: "btn", onclick: ev => openEditor(["targets"], { ...q, targets: null }, n => { q = { ...n, seq: q.seq, w: q.w }; drawSentence(); update(0, true); }, ev.currentTarget) }, "Upload again"));
+      return tell(prefix + e.message, h("button", { class: "btn", onclick: ev => openEditor(["targets"], { ...q, targets: null }, n => { q = { ...n, seq: q.seq, w: q.w }; drawSentence(); update(0); }, ev.currentTarget) }, "Upload again"));
     }
     tell(prefix + e.message, e.status >= 400 && e.status < 500 ? null : h("button", { class: "btn", onclick: () => run() }, "Try again"));
   }
@@ -144,7 +142,7 @@ export async function searchPage(main, params, signal, go) {
     if (r.error) return bad(r.error);
     seq.value = r.seq;
     typed();
-    update(0, true);
+    update(0);
   }
   async function openEntry() {
     const id = seq.value.trim().toUpperCase();
@@ -157,7 +155,7 @@ export async function searchPage(main, params, signal, go) {
     if (id) { open.textContent = `Open ${seq.value.trim().toUpperCase()}`; clearTimeout(timer); runCtl.abort(); work.removeAttribute("aria-busy"); flag(seq, seqError); tell(""); }
     return id;
   }
-  seq.addEventListener("input", e => { if (!typed()) { if (/^insertFrom(Paste|Drop)/.test(e.inputType)) update(0, true); else pause(400); } });
+  seq.addEventListener("input", e => { if (!typed()) { if (/^insertFrom(Paste|Drop)/.test(e.inputType)) update(0); else pause(400); } });
   seq.addEventListener("blur", () => { if (!seq.value.trim()) flag(seq, seqError, "Enter a sequence."); });
   seq.addEventListener("keydown", e => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
@@ -214,8 +212,9 @@ export async function searchPage(main, params, signal, go) {
     const c = covering(r);
     return c.includes(st.f) ? { r, f: st.f, all: st.all } : { r, f: c.find(f => res.frames[f].matches) ?? c[0], all: true };
   };
-  function remember(pushes = false) {
-    const p = toParams(q);
+  // The address always describes the results on screen, so a query that failed is not in it
+  function remember() {
+    const p = toParams(res.q);
     if (st.r != null) p.set("r", st.r + 1);
     if (st.f != null) p.set("window", st.f + 1);
     if (!st.all) p.set("only", 1);
@@ -226,8 +225,9 @@ export async function searchPage(main, params, signal, go) {
     if (st.box) p.set("box", st.box.join(","));
     if (st.pin) { p.set("pin", st.pin.r + 1); if (!st.pin.all) p.set("pinw", st.pin.f + 1); }
     last = p.toString();
-    if (example && res && start == null) start = last;
-    history[pushes ? "pushState" : "replaceState"](null, "", example && (!res || last === start) ? "#/" : "#/?" + last);
+    if (example && start == null) start = last;
+    history[push ? "pushState" : "replaceState"](null, "", example && last === start ? "#/" : "#/?" + last);
+    push = false;
   }
   function setView() {
     kinds.forEach((b, k) => b.setAttribute("aria-pressed", String((k ? "counts" : "density") === st.view)));
@@ -305,7 +305,10 @@ export async function searchPage(main, params, signal, go) {
       drawDetails();
     } catch (e) {
       if (stopped(e)) return;
+      figure = delta = null;
       plot.clear();
+      heading(name, st, null);
+      details.replaceChildren();
       figureError.replaceChildren(problem(e.message, loadFigure));
     }
     fig.removeAttribute("aria-busy"); details.removeAttribute("aria-busy");
@@ -349,7 +352,7 @@ export async function searchPage(main, params, signal, go) {
     pinCtl = new AbortController();
     if (!st.pin || isPinned()) return;
     const mine = pinCtl.signal, s = st.pin;
-    const unpin = () => { st.pin = null; strip.select(st.r, st.f); remember(); layoutPin(); drawFigure(); name.querySelector("button").focus({ preventScroll: true }); };
+    const unpin = () => { st.pin = null; strip.select(st.r, st.f); remember(); layoutPin(); if (figure) drawFigure(); name.querySelector("button")?.focus({ preventScroll: true }); };
     try {
       const d = await density(s, mine);
       if (mine.aborted) return;

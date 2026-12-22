@@ -462,7 +462,7 @@ Every status is text in place, with no spinner, shimmer or progress bar. Set `ar
 
 Server errors arrive as `{"error": "..."}`. Show that text with a capital and a full stop.
 
-**When an update fails after results exist,** the old results stay, because the visitor asked for that, but they no longer match the controls. Mark them: the results' top rule stays dashed, and the status line reads "Showing the previous results. {message}" with `Try again`. The address holds the new, valid query so that Reload and Try again repeat it. They are cleared the next time any update succeeds.
+**When an update fails after results exist,** the old results stay, because the visitor asked for that, but they no longer match the controls. Mark them: the results' top rule stays dashed, and the status line reads "Showing the previous results. {message}" with `Try again`. The address keeps describing the results on screen; Try again runs the query in the controls. They are cleared the next time any update succeeds.
 
 **Long sequences.** Past 6 lines the sequence scrolls in its own region, 322px high so the seventh line shows cut off, with a 1px `--bd` line at the bottom. It is a labeled `role="region"`; moving the selection scrolls it only as far as needed. Add a "Residue" number field with a `Go` button above it. At 3,000 residues, build the buttons once and change classes; do not re-render on each selection.
 
