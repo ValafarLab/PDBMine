@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
 from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
+from .state import CLIENT
 from .targets import Targets
 from .v1_format import frame_matches, write_tar
 
@@ -107,9 +108,11 @@ class TargetUpload(Strict):
 class Download(FileResponse):
     """A temporary file, deleted when it is sent, when the visitor leaves, or when it takes too long."""
 
-    def __init__(self, path, seconds, **kw):
+    def __init__(self, path, seconds, state, **kw):
         super().__init__(path, **kw)
-        self.seconds = seconds
+        self.seconds, self.state = seconds, state
+        self.held = CLIENT.get(), os.path.getsize(path)
+        state.hold(*self.held)
 
     async def __call__(self, scope, receive, send):
         try:
@@ -117,6 +120,7 @@ class Download(FileResponse):
                 await super().__call__(scope, receive, send)
         finally:
             os.remove(self.path)
+            self.state.hold(self.held[0], -self.held[1])
 
 
 def _clean(v, digits):
@@ -509,7 +513,7 @@ def router(state):
         media = {"csv": "text/csv", "parquet": "application/vnd.apache.parquet", "v1": "application/x-tar"}[q.format]
         part = (f"_{frames[q.frame][:20]}_window{q.frame + 1}" if q.frame is not None else "_all-windows") + \
             ("_region" if q.region else "") + ("_v1" if q.format == "v1" else "")
-        return Download(path, cfg.max_download, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{ext}")
+        return Download(path, cfg.max_download, state, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{ext}")
 
     @r.post("/targets")
     def upload_targets(q: TargetUpload):

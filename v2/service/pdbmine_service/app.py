@@ -61,7 +61,7 @@ def _network(address):
 
 class ClientLimit:
     """Refuse an address that already has many requests in progress. An answer counts until it is sent, and a visitor
-    who stops taking it is disconnected."""
+    who stops taking it is disconnected. This has to be outermost: only uvicorn's own `send` leads to the connection."""
 
     def __init__(self, app, limit, stall=60):
         self.app, self.limit, self.stall, self.active = app, limit, stall, {}
@@ -72,6 +72,8 @@ class ClientLimit:
         # The proxy appends the address it saw; anything before that was sent by the visitor
         via = [v for k, v in scope["headers"] if k == b"x-forwarded-for"]
         who = _network(via[-1].rsplit(b",", 1)[-1].strip().decode("latin-1") if via else (scope.get("client") or ("",))[0])
+
+        transport = getattr(getattr(send, "__self__", None), "transport", None)
 
         async def in_pieces(msg):
             # The server waits for the visitor only between pieces; one large piece would be sent after we stop counting
@@ -87,7 +89,15 @@ class ClientLimit:
                         await send(p)
                 except TimeoutError:
                     raise ConnectionResetError("the visitor stopped reading") from None
-            unfinished = msg["type"] == "http.response.start" or msg.get("more_body", False)
+            if msg["type"] == "http.response.start" or msg.get("more_body", False):
+                return
+            waited = 0      # the last piece can still be on its way
+            while transport and transport.get_write_buffer_size():
+                if waited >= self.stall:
+                    raise ConnectionResetError("the visitor stopped reading")
+                await asyncio.sleep(0.05)
+                waited += 0.05
+            unfinished = False
         if self.active.get(who, 0) >= self.limit:
             return await refuse("too many requests at once; wait for some to finish", 429)(scope, receive, send)
         self.active[who], unfinished = self.active.get(who, 0) + 1, False
@@ -97,7 +107,6 @@ class ClientLimit:
         except ConnectionResetError:
             log.info("dropped a visitor who stopped reading")
         finally:
-            transport = getattr(getattr(send, "__self__", None), "transport", None)      # uvicorn's
             if unfinished and transport:
                 transport.abort()       # closing would wait for the visitor to take the rest
             self.active[who] -= 1
@@ -151,7 +160,6 @@ def create_app(cfg=None):
     app.state.pdbmine = state
     app.add_middleware(BodyLimit, limit=cfg.max_body, seconds=cfg.max_stall)
     app.add_middleware(Headers)
-    app.add_middleware(ClientLimit, limit=cfg.max_per_client, stall=cfg.max_stall)      # outermost: talks to uvicorn
     app.include_router(v2.router(state))
 
     def answer(code):
@@ -186,3 +194,9 @@ def create_app(cfg=None):
                                    swagger_css_url="web/swagger/swagger-ui.css")
     app.mount("/web", StaticFiles(directory=WEB), name="web")
     return app
+
+
+def web(cfg=None):
+    """What uvicorn runs. Added as a middleware, the limit would be inside one of Starlette's."""
+    cfg = cfg or Config()
+    return ClientLimit(create_app(cfg), cfg.max_per_client, cfg.max_stall)

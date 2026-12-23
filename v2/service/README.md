@@ -31,7 +31,7 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 | `PDBMINE_MAX_PAGE` | 50,000 | residues in one JSON answer |
 | `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export; the second is for the `v1` format |
 | `PDBMINE_MAX_V1_FILES` | 1,000,000 | matches in one `v1` export, where each is a file |
-| `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once (one for each address), and disk held by those not yet downloaded |
+| `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once (one for each address), and disk held by those not yet downloaded; an address with half of it cannot start another |
 | `PDBMINE_MAX_DOWNLOAD`, `PDBMINE_MAX_STALL` | 1800, 60 | seconds one download may take, and that a visitor may take to send a request or accept 64 KB |
 | `PDBMINE_MAX_STORED` | 1 GB | target lists kept; the oldest are removed first |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long target lists are kept |
@@ -71,19 +71,21 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 ## Website
 
 Plain HTML, CSS and JavaScript in `pdbmine_service/web`, with no build step and nothing loaded from other sites. The look
-is specified in `../DESIGN.md`. All its links are relative, so it works under a prefix; the proxy must redirect the
-prefix without a slash:
+is specified in `../DESIGN.md`. All its links are relative, so it works under a prefix. Set `PDBMINE_ROOT_PATH`
+to the prefix; the proxy keeps it, and redirects the prefix without a slash:
 
 ```apache
 RedirectMatch ^/PDBMine$ /PDBMine/
-ProxyPass        /PDBMine/ http://127.0.0.1:8077/ disablereuse=On timeout=400
-ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/
+ProxyPass        /PDBMine/ http://127.0.0.1:8077/PDBMine/ disablereuse=On timeout=400
+ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/PDBMine/
 <Location /PDBMine/>
     LimitRequestBody 1000000
     RequestHeader unset Cookie
     RequestHeader unset Authorization
 </Location>
 ```
+
+Apache must be 2.4.54 or later, or patched for CVE-2022-31813: before that, a visitor could have `X-Forwarded-For` removed.
 
 Without `disablereuse`, connections Apache keeps open would count toward `PDBMINE_MAX_CONNECTIONS`. Keep that limit well
 under Apache's `MaxRequestWorkers`: it bounds the workers that slow downloads can take from other sites.

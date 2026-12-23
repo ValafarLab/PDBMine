@@ -32,7 +32,7 @@ class State:
         os.makedirs(cfg.results, exist_ok=True)
         self._lock = threading.Lock()
         self._running, self._waiting, self._doing = Counter(), Counter(), set()     # by address
-        self._exports = threading.BoundedSemaphore(cfg.max_exports)
+        self._exports, self._held = threading.BoundedSemaphore(cfg.max_exports), Counter()      # bytes, by address
         self._reading, self._room = 0, threading.Condition()
         self._line, self._readers = [], Counter()        # who waits for memory, and who has some, by address,
         self._turn, self._served = 0, {}        # and the last turn each of these got
@@ -171,7 +171,10 @@ class State:
 
     @contextmanager
     def exporting(self):
+        """Two at once, and no address holds more than half of the disk space when it starts another."""
         with self.one_each("download"):
+            if self._held[CLIENT.get()] > self.cfg.max_disk / 2:
+                raise Busy("your earlier downloads are still in progress; try again when they are done")
             if not self._exports.acquire(blocking=False):
                 raise Busy("other downloads are being prepared; try again in a moment")
             try:
@@ -180,6 +183,13 @@ class State:
                 yield
             finally:
                 self._exports.release()
+
+    def hold(self, who, size):
+        """Count a finished export while it is sent; a negative size when it is deleted."""
+        with self._room:
+            self._held[who] += size
+            if not self._held[who]:
+                del self._held[who]
 
     def _size(self, prefix):
         n = 0

@@ -19,8 +19,10 @@ import numpy as np
 import pyarrow.csv as pacsv
 
 from .search import BadRequest
+from .state import CLIENT, Busy
 
 log = logging.getLogger("pdbmine.service")
+WAIT = 60       # seconds, for the search before
 MAX_TARGETS, MAX_LENGTH, MAX_TOTAL = 200, 10_000, 100_000
 
 
@@ -68,6 +70,7 @@ class Targets:
         self.state, self.cfg = state, state.cfg
         self._one = threading.Lock()        # one similarity search at a time,
         self._queue = threading.BoundedSemaphore(4)     # and three waiting
+        self._rest = {}         # when an address may start another, after one longer than others wait
 
     def available(self):
         return shutil.which(self.cfg.mmseqs) is not None
@@ -115,17 +118,25 @@ class Targets:
         uid = str(uuid.uuid5(uuid.NAMESPACE_URL, digest))
         path = self.state.result_path(uid, "targets")
         if not os.path.exists(path):
-            from .state import Busy
             busy = "other similarity searches are running; try again in a moment"
             if not self._queue.acquire(blocking=False):
                 raise Busy(busy)
             try:
                 with self.state.one_each("sequence search"):
-                    if not self._one.acquire(timeout=60):
+                    who = CLIENT.get()
+                    left = self._rest.get(who, 0) - time.monotonic()
+                    if left > 0:
+                        raise Busy(f"your last sequence search was a long one; try again in {left:.0f} seconds")
+                    if not self._one.acquire(timeout=WAIT):
                         raise Busy(busy)
+                    began = time.monotonic()
                     try:
                         chains, found = self._search(s, seqs, identity, coverage)
                     finally:
+                        now = time.monotonic()
+                        self._rest = {k: t for k, t in self._rest.items() if t > now}
+                        if now - began > WAIT:
+                            self._rest[who] = 2 * now - began
                         self._one.release()
             finally:
                 self._queue.release()

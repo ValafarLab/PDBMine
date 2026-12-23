@@ -3,16 +3,19 @@ import csv
 import hashlib
 import io
 import os
+import re
 import shutil
 import tarfile
 import threading
 import time
+from contextlib import contextmanager
+from dataclasses import replace
 
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
-from pdbmine_service.app import create_app
+from pdbmine_service.app import web
 from pdbmine_service.config import Config
 from pdbmine_service.index import build
 from pdbmine_service.search import THREE_TO_ONE
@@ -27,8 +30,8 @@ def setup(release, tmp_path_factory):
     shutil.copytree(release, rel)
     build(str(rel), str(d / "index"))
     cfg = Config(index=str(d / "index"), releases=str(d / "releases"), results=str(d / "results"), max_body=100_000, warm="all")
-    app = create_app(cfg)
-    return TestClient(app, raise_server_exceptions=False), app.state.pdbmine, d
+    app = web(cfg)
+    return TestClient(app, raise_server_exceptions=False), app.app.state.pdbmine, d
 
 
 @pytest.fixture(scope="module")
@@ -283,10 +286,13 @@ def test_large_answer_counts_until_it_is_taken():
 
     class Connection:           # like uvicorn's: `send` belongs to an object with the transport
         def __init__(self, stuck):
-            self.stuck, self.transport, self.aborted = stuck, self, False
+            self.stuck, self.transport, self.aborted, self.left = stuck, self, False, 0
 
         def abort(self):
             self.aborted = True
+
+        def get_write_buffer_size(self):
+            return self.left
 
         async def send(self, msg):
             if msg["type"] == "http.response.body":
@@ -305,7 +311,111 @@ def test_large_answer_counts_until_it_is_taken():
         assert limit.active == {"1.1.1.1": 1}
         await task
         assert bad.aborted and not limit.active
+        last = Connection(False)
+        last.left = 1000            # everything is handed over, but the visitor does not take the end
+        await limit(scope, None, last.send)
+        assert last.aborted and not limit.active
     asyncio.run(run())
+
+
+@contextmanager
+def serving(app):
+    """The app behind the real web server, as `serve` runs it."""
+    import socket
+
+    import uvicorn
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error", server_header=False))
+        t = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
+        t.start()
+        while not server.started:
+            time.sleep(0.01)
+        try:
+            yield sock.getsockname()[1], server
+        finally:
+            server.should_exit = server.force_exit = True
+            t.join()
+
+
+def test_a_visitor_who_stops_reading_is_disconnected(setup):
+    import socket
+
+    from fastapi import Response
+
+    cfg = replace(setup[1].cfg, max_stall=1, results=str(setup[2] / "results_stall"))
+    app = web(cfg)
+    app.app.get("/large")(lambda: Response(b"x" * 20_000_000))
+    with serving(app) as (port, server):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            s.connect(("127.0.0.1", port))
+            s.sendall(b"GET /large HTTP/1.1\r\nHost: x\r\n\r\n")
+            time.sleep(0.5)
+            assert app.active == {"127.0.0.1": 1}
+            time.sleep(1.5)
+            assert not app.active and not server.server_state.connections
+
+
+def test_website_under_a_prefix(setup):
+    """What the README tells the proxy to do: it keeps the prefix."""
+    cfg = replace(setup[1].cfg, root_path="/PDBMine", results=str(setup[2] / "results_prefix"))
+    c = TestClient(web(cfg))
+    page = c.get("/PDBMine/")
+    links = re.findall(r'(?:src|href)="([^":#]+\.(?:js|css|svg))"', page.text)
+    assert page.status_code == 200 and len(links) >= 3
+    for x in ["docs", "v2/api/info", *links]:
+        assert c.get("/PDBMine/" + x).status_code == 200, x
+    assert c.get("/PDBMine/openapi.json").json()["servers"] == [{"url": "/PDBMine"}]
+    assert c.get("/healthz").status_code == 200         # the container's own check does not use the proxy
+
+
+def test_one_address_cannot_hold_all_download_space(setup):
+    from pdbmine_service.state import CLIENT, Busy
+    state, half = setup[1], setup[1].cfg.max_disk // 2
+    CLIENT.set("a")
+    state.hold("a", half + 1)
+    try:
+        with pytest.raises(Busy, match="your earlier downloads"), state.exporting():
+            pass
+        CLIENT.set("b")
+        with state.exporting():
+            pass
+    finally:
+        state.hold("a", -half - 1)
+        CLIENT.set("")
+    assert not state._held
+
+
+def test_a_long_sequence_search_is_followed_by_a_rest(setup, monkeypatch):
+    from pdbmine_service import targets
+    from pdbmine_service.state import CLIENT, Busy
+    t, now = targets.Targets(setup[1]), [1000.0]
+    monkeypatch.setattr(t, "available", lambda: True)
+    monkeypatch.setattr(targets.time, "monotonic", lambda: now[0])
+    took = [30]
+
+    def search(s, seqs, identity, coverage):
+        now[0] += took[0]
+        return [], [{} for _ in seqs]
+    monkeypatch.setattr(t, "_search", search)
+    try:
+        CLIENT.set("a")
+        t.search("MKVAAAC")
+        took[0] = 200
+        t.search("MKVAAAD")         # a short one asks for no rest
+        with pytest.raises(Busy, match="200 seconds"):
+            t.search("MKVAAAE")
+        t.search("MKVAAAD")         # already answered
+        CLIENT.set("b")
+        took[0] = 30
+        t.search("MKVAAAF")
+        CLIENT.set("a")
+        now[0] += 171
+        t.search("MKVAAAG")
+        assert not t._rest
+    finally:
+        CLIENT.set("")
 
 
 def test_slow_request_is_given_up():
