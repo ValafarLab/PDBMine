@@ -80,6 +80,17 @@ export function cleanSequence(text) {
 }
 
 // An entry can combine methods ("ELECTRON MICROSCOPY;SOLUTION NMR"); choosing one includes its combinations
+// The sequence in a chosen or dropped file
+export async function readFile(files) {
+  if (files.length > 1) throw new Error("Drop one file.");
+  if (files[0].size > 1_000_000) throw new Error("The file is larger than 1 MB.");
+  const text = await files[0].text();
+  if (text.includes("\0")) throw new Error("That file is not text.");
+  const r = cleanSequence(text);
+  if (r.error) throw new Error(`The file was not used. ${r.error}`);
+  return r.seq;
+}
+
 export const methodParts = all => {
   const parts = [...new Set(all.flatMap(m => m.split(";").map(x => x.trim())))];
   const rank = m => (METHOD_ORDER.indexOf(m) + 1) || 99;

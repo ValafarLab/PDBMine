@@ -1,7 +1,7 @@
 ---
 version: 2
 name: PDBMine
-description: "Browser interface for PDBMine v2: search a protein sequence and read the backbone angles its fragments take across the PDB. The page opens on the whole protein: every residue is a column showing how often each φ and ψ occurs. Below it, one residue in detail. A slim band of University of South Carolina garnet holds the query; everything below is white paper with black rules. No boxes, no shadows, square corners."
+description: "Browser interface for PDBMine v2: search a protein sequence and read the backbone angles its fragments take across the PDB. The site opens on one field for a sequence or PDB ID. Results open on the whole protein: every residue is a column showing how often each φ and ψ occurs. Below it, one residue in detail. A slim band of University of South Carolina garnet holds the query; everything below is white paper with black rules. No boxes, no shadows, square corners."
 
 colors:
   bg: "#FFFFFF"
@@ -45,7 +45,7 @@ breakpoints: { phone: "max-width 700px", stacked: "max-width 1159px" }
 
 A researcher arrives with a protein and asks what the PDB says about its backbone. The page answers that first, for every residue at once, and then for one residue in detail.
 
-1. **The query** is one line in the garnet header: sequence, window size, filters. There is no Search button: the page updates as the query changes, and opens already showing a real example.
+1. **The query** is one line in the garnet header: sequence, window size, filters. The start page has one field and a Search button. On the results there is no button: the page updates as the query changes.
 2. **The landscape** is the picture of the whole sequence: structure, φ, ψ and match counts, one column per residue. Flat bands are helices; two bands in a column mean the PDB is undecided.
 3. **One residue**, chosen in the landscape, fills three columns: the residue and its numbers, its Ramachandran plot, its matches.
 
@@ -138,7 +138,7 @@ Subset to Latin plus `φ ψ χ ω α π σ ° Å − – · × ← → ₀ ₁ �
 
 Content is at most 1232px wide, centered, with 24px side padding (12px on phones). The header runs the full width of the window and scrolls away with the page. Nothing is sticky.
 
-1. **Header**, garnet: wordmark, query bar, `API  About`. Under 1160px the bar takes a row of its own. Pages without a query add `Search` to the links.
+1. **Header**, garnet: wordmark, query bar, `API  About`. Under 1160px the bar takes a row of its own. Pages without a query add `Search` to the links; the start page does not.
 2. **Landscape**, full width.
 3. **One residue**, three regions side by side, in this DOM order: residue, plot, matches.
 
@@ -177,7 +177,7 @@ One transition exists: the plot's drawing cross-fades from the old image to the 
 
 | Type | Style | Use |
 |---|---|---|
-| Primary | `--ac` fill, white text, 12px 20px padding, 44px min height | Apply, Upload, Open {ID} |
+| Primary | `--ac` fill, white text, 12px 20px padding, 44px min height | Apply, Upload, Open {ID}, Search on the start page |
 | Default | `--sf` fill, 1px `--bi`, 6px 10px padding, 34px tall | CSV, Parquet, PNG, Choose file, Filters, Copy as text, pager, Unpin |
 | Toggle | white, 1px `--bi`; pressed: `--ac` fill, white text, `aria-pressed` | window buttons, Density and Counts, Select area, Pin to compare |
 | Disclosure | as Toggle, filled when open, `aria-expanded` and `aria-controls`, no chevron | Plot options, DSSP codes, Export |
@@ -200,6 +200,21 @@ Never remove it. On an accent-filled control the 2px white gap keeps the ring vi
 ### Fields
 
 White, 1px `--bi`, 9px 12px padding, 16px text, label above in 14/20 600. Invalid: 2px `--err` border, `aria-invalid="true"`, and the message directly below in `--err` at 14/20, linked by `aria-describedby`. Placeholders are not labels.
+
+### Start page
+
+One column, 760px at most, centred, its text left-aligned; 64px above it, 40px on phones.
+
+1. `h1`: **Backbone angles across the PDB**. No text under it.
+2. After 24px the label "Sequence or PDB ID" and the field: mono 20/28, 3 rows (phones 16/24, 4 rows), growing to 8, then scrolling; 2px `--tx` border, 12px padding, no placeholder.
+3. After 12px `Search` (Primary) and `Choose file`, 44px high. On phones `Search` fills the row.
+4. After 48px a 2px `--tx` rule and "Examples": `Ubiquitin` (results, window 5, residue 10) and `1IRO` (its protein page).
+
+- Enter or `Search` submits; Shift+Enter breaks the line. Paste, drop and a chosen file only fill the field.
+- A PDB ID turns the button into `Open 1IRO`; the ID is checked first, so an unknown one is answered here.
+- Errors stand under the field and go at the next keystroke. The button is never disabled.
+- The field has the focus on load, except on touch screens, where that would open the keyboard.
+- Back returns here with the text still in the field.
 
 ### Query bar
 
@@ -325,7 +340,7 @@ Each button is named "Gly 10, helix 0%, strand 1%, other 99%, φ peak 85 to 90, 
 
 State is a residue, a window, and whether all windows are pooled.
 
-- **First load:** the first window with matches, its middle residue, All windows. The ubiquitin example opens on Gly 10.
+- **First load:** the first window with matches, its middle residue, All windows. The Ubiquitin example carries `r=10`, Gly 10.
 - **Clicking a residue:** if the current window covers it, keep the window and the mode. Otherwise take the first window covering it and switch to All windows.
 - **Clicking a window button:** pools off, that window.
 - The matches table always shows the current window, named in its heading, even in All windows mode.
@@ -439,7 +454,7 @@ Every status is text in place, with no spinner, shimmer or progress bar. Set `ar
 
 | State | What shows |
 |---|---|
-| Start | The query bar holding the ubiquitin example (`MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG`), window 5, default filters, and the real results for it. Nothing else, and no label calls it an example. The address is `#/`. `/info` supplies the limits. |
+| Start | The start page: heading, empty field, examples. Drawing it needs no request. |
 | Waiting, Updating | As above. A filter, window or sequence change; "Waiting" while the debounce runs, "Updating" while the request runs. |
 | Loading a residue, a window, a page, a preview or an export | The same: old content stays, the section's rule is dashed, "Updating" in the status line. A pager shows "Loading" after 300ms, in place. |
 | No matches in this window | The matches section says "No matches for TLTG with these filters.", or "No matches for TLTG." when none is set. Counts read 0, the plot is an empty frame, the structure rows and the DSSP table are left out. The other windows stay selectable. |
@@ -454,7 +469,7 @@ Every status is text in place, with no spinner, shimmer or progress bar. Set `ar
 | Export too large | The server's message beside the export buttons. |
 | Request failed: busy (503), server error (500), no connection | In the status line, the message and `Try again`. See below. |
 | Uploaded sequences expired, or release changed | In the status line, the server's message and `Upload again`, which opens that editor. |
-| Start page cannot load | The same message and `Try again` in place of the results; the query bar stays. |
+| Results cannot load | The same message and `Try again` in place of the results; the query bar stays. |
 
 Server errors arrive as `{"error": "..."}`. Show that text with a capital and a full stop.
 
@@ -512,12 +527,12 @@ Each has a 2px `--tx` rule, a heading, at most two short sentences, and the figu
 
 - Plain HTML, CSS and JavaScript modules. No framework, no build step, no third-party requests. The query service serves the files. Strict CSP: no inline `<style>`, `style=""` attributes or inline scripts in HTML; styles set from JS properties (`el.style.setProperty`) are fine, and so is drawing on canvas.
 - **Path prefix:** the site runs under one such as `/PDBMine`, so every URL is relative (`web/app.js`, `v2/api/search`). Redirect the prefix without a slash to the one with it.
-- **Address:** one search page. The route and the whole query follow the `#`: `#/` is the start state; any change gives `#/?seq=…&w=7&r=10&window=6&box=…&pin=…`, plus `x`, `y`, `view=counts`, `sm=12` when they differ from φ, ψ, density and 9. `#/results?…` is accepted forever, and rewritten to `#/?…` with `replaceState`. Protein pages are `#/protein/1IRO?chain=A`. This part is never sent to the server. A PDB ID is not stored in the search address; it opens the protein page.
-- **History:** a pushed entry for a new sequence (Enter, paste, drop, chosen file, or a typing pause that produces a different valid sequence), for a filter applied in a dialog or removed with `×`, and for opening a protein. Everything else replaces the current entry: window size, residue, window, mode, selection, pin, view, smoothing and angle pair. Back therefore does not step through slider values. After Back, restore the controls and the results from the address.
-- The wordmark, and `Search` on the other pages, go to the current query on the search page (the last query when coming from another page); on the search page itself they focus the box.
+- **Address:** one search page. The route and the whole query follow the `#`: `#/`, or any address without a sequence, is the start page; results are `#/?seq=…&w=7&r=10&window=6&box=…&pin=…`, plus `x`, `y`, `view=counts`, `sm=12` when they differ from φ, ψ, density and 9. `#/results?…` is accepted forever, and rewritten to `#/?…` with `replaceState`. Protein pages are `#/protein/1IRO?chain=A`. This part is never sent to the server. A PDB ID is not stored in the search address; it opens the protein page.
+- **History:** a pushed entry for a search from the start page, for a new sequence (Enter, paste, drop, chosen file, or a typing pause that produces a different valid sequence), for a filter applied in a dialog or removed with `×`, and for opening a protein. Everything else replaces the current entry: window size, residue, window, mode, selection, pin, view, smoothing and angle pair. Back therefore does not step through slider values. After Back, restore the controls and the results from the address.
+- The wordmark goes to the start page, where it focuses the field. `Search` on the other pages goes to the last results, or to the start page if there are none.
 - **Requests:** one controller per kind of request (search, density, matches, preview, points); a newer one aborts the older. Cache `/density` and points responses in memory by residue, window and angles; pin, preview and the selected plot share the cache. Request only what is on screen: the server handles few heavy requests at once. Only one preview request at a time.
 - Insert all API and user text (organisms, sequence names, errors) with `textContent`. Never use `innerHTML`. Files read for the sequence box are text only; check size and NUL bytes before use.
-- Each page has one `h1`. On the search page it is screen-reader-only: "Search". The landscape's heading, the residue name, the plot title and "Matches" are `h2`. Include a skip link and `lang="en"`.
+- Each page has one `h1`. On the results it is screen-reader-only: "Search"; on the start page it is visible. The landscape's heading, the residue name, the plot title and "Matches" are `h2`. Include a skip link and `lang="en"`.
 - Never move focus because results updated: the user may be typing. Selecting a residue leaves focus where it is.
 - Set `document.title` to the state: "Gly 10, PDBMine".
 - In `forced-colors` mode, give selected items a 2px `Highlight` outline, and set `forced-color-adjust: none` on the landscape, the structure swatches, region swatches and color bars.

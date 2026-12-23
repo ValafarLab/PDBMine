@@ -30,7 +30,7 @@ main > * { max-width: 1232px; margin-left: auto; margin-right: auto; }
 .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 24px; background: var(--ac); color: #fff; padding: 12px max(24px, calc(50% - 616px)); }
 .top .name { font: 500 30px/44px var(--serif); color: inherit; text-decoration: none; }
 .top nav { display: flex; gap: 24px; padding-top: 5px; }
-.top.searching [data-nav="search"] { display: none; }
+.top.searching [data-nav="search"], .top.home-top [data-nav="search"] { display: none; }
 .top nav a { color: inherit; text-decoration: none; padding: 4px 0; }
 .top nav a:hover { text-decoration: underline; }
 .top nav a[aria-current] { box-shadow: inset 0 -2px #fff; }
@@ -271,6 +271,18 @@ h1 { font: 500 34px/40px var(--serif); }
 .problem { padding: 12px 0; }
 .problem p { color: var(--err); margin-bottom: 8px; }
 
+/* The start page */
+main > .home { max-width: 760px; padding-top: 64px; }
+.home h1 { margin-bottom: 24px; }
+.home label { display: block; margin-bottom: 4px; }
+.home textarea { border: 2px solid var(--tx); padding: 12px; font-size: 20px; line-height: 28px; overflow-wrap: anywhere; resize: none; }
+.home textarea.drop { outline: 2px solid var(--ac); outline-offset: 2px; }
+.home .error:not(:empty) { padding-top: 4px; }
+.home .go { display: flex; gap: 8px; margin-top: 12px; }
+.home .btn.main { min-width: 132px; }
+.home a.btn { display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
+.examples { border-top: 2px solid var(--tx); margin-top: 48px; padding-top: 12px; }
+.examples .label { margin-bottom: 8px; }
 .title { display: flex; align-items: baseline; gap: 20px; padding: 20px 0 8px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 32px; margin: 8px 0 28px; }
 .facts.one { margin: 16px 0 20px; }
@@ -452,3 +464,8 @@ dialog form { display: flex; flex-direction: column; width: 100%; min-height: 0;
   .scale, .frame, .lwide canvas, .lover { forced-color-adjust: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+@media (max-width: 700px) {
+  main > .home { padding-top: 40px; }
+  .home textarea { font-size: 16px; line-height: 24px; }
+  .home .btn.main { flex: 1; }
+}

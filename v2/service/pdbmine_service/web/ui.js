@@ -130,6 +130,14 @@ export function replace(el, ...kids) {
 export const problem = (message, retry) => h("div", { class: "problem", role: "alert" }, h("p", {}, message),
   retry ? h("button", { class: "btn", onclick: retry }, "Try again") : null);
 
+// Says what is wrong with a field, or that nothing is
+export function flag(input, box, message) {
+  box.textContent = message || "";
+  if (message) { input.setAttribute("aria-invalid", "true"); input.setAttribute("aria-describedby", box.id); }
+  else { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); }
+  return !!message;
+}
+
 export async function copyText(text, button) {
   button.dataset.label ||= button.textContent;       // a second click finds "Copied" there
   clearTimeout(button.back);

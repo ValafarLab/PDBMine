@@ -75,7 +75,9 @@ is specified in `../DESIGN.md`. All its links are relative, so it works under a 
 to the prefix; the proxy keeps it, and redirects the prefix without a slash:
 
 ```apache
-RedirectMatch ^/PDBMine$ /PDBMine/
+# Any capitalization works
+RedirectMatch "^/(?i:pdbmine)$" /PDBMine/
+RedirectMatch "^/(?!PDBMine/)(?i:pdbmine)/(.*)$" /PDBMine/$1
 ProxyPass        /PDBMine/ http://127.0.0.1:8077/PDBMine/ disablereuse=On timeout=400
 ProxyPassReverse /PDBMine/ http://127.0.0.1:8077/PDBMine/
 <Location /PDBMine/>

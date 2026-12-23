@@ -3,7 +3,8 @@ import { ANGLES, SS, copyText, deg, getJson, groupOf, h, info, methodName, minus
   residueName, save, say, structureBar } from "./ui.js";
 import { aboutPage } from "./about.js";
 import { apiJump, apiPage } from "./pages.js";
-import { searchPage } from "./search.js";
+import { homePage } from "./home.js";
+import { lastSearch, searchPage } from "./search.js";
 import { anglePlot } from "./plot.js";
 
 const main = document.getElementById("main"), query = document.getElementById("query");
@@ -25,12 +26,16 @@ async function route() {
   const [path, search] = (location.hash.slice(1) || "/").split("?"), params = new URLSearchParams(search);
   const [, page, raw] = path.split("/");
   document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === (page && page !== "results" ? page : "search") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  let id = "";
+  try { id = decodeURIComponent(raw || ""); } catch { /* not an address of ours */ }
+  const others = page === "api" || page === "about" || (page === "protein" && id), home = !others && !params.get("seq");
+  document.querySelector('[data-nav="search"]').href = lastSearch();
+  query.parentElement.classList.toggle("home-top", home);
   // The query stays in the header while going from one search to another
-  if (["protein", "api", "about"].includes(page)) { query.replaceChildren(); query.parentElement.classList.remove("searching"); }
+  if (others || home) { query.replaceChildren(); query.parentElement.classList.remove("searching"); }
   try {
-    let id = "";
-    try { id = decodeURIComponent(raw || ""); } catch { /* not an address of ours */ }
-    if (page === "protein" && id) await protein(params, id, leave.signal);
+    if (home) homePage(main, leave.signal, go);
+    else if (page === "protein" && id) await protein(params, id, leave.signal);
     else if (page === "api") { title("API"); await apiPage(main, id, leave.signal); }
     else if (page === "about") { title("About"); await aboutPage(main, leave.signal); scrollTo(0, 0); }
     else await searchPage(main, params, leave.signal, go);
@@ -134,9 +139,7 @@ const rowsOf = chains => chains.flatMap(c => {
   return (r[keys[0]] || []).map((_, i) => ({ chain: c.chain, label_chain: c.label_chain, model: c.model, ...Object.fromEntries(keys.map(k => [k, r[k][i]])), author: minus(r.author_number[i]) + (r.insertion_code[i] || "") }));
 });
 
-function focusSearch(e) { const box = document.getElementById("seq"); if (box) { e.preventDefault(); box.focus(); } }
-document.querySelector('[data-nav="search"]').addEventListener("click", focusSearch);
-document.querySelector(".top .name").addEventListener("click", focusSearch);
+document.querySelector(".top .name").addEventListener("click", e => { const box = document.getElementById("start"); if (box) { e.preventDefault(); box.focus(); } });
 document.querySelector(".skip").addEventListener("click", e => { e.preventDefault(); main.focus(); });
 addEventListener("hashchange", route);
 route();

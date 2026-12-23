@@ -1,15 +1,15 @@
 // The search page: one live page. The query is in the header; everything below follows it.
-import { ANGLES, GROUPS, api, deg, disclosure, download, getJson, h, info, minus, num, organism, pager, plural, problem, replace, residueName, save, say, structureTable } from "./ui.js";
-import { changes, cleanSequence, copy, fromParams, isPdbId, toBody, toParams } from "./query.js";
+import { ANGLES, GROUPS, api, deg, disclosure, download, flag, getJson, h, info, minus, num, organism, pager, plural, problem, replace, residueName, save, say, structureTable } from "./ui.js";
+import { changes, cleanSequence, copy, fromParams, isPdbId, readFile, toBody, toParams } from "./query.js";
 import { filterSentence, openEditor } from "./filters.js";
 import { anglePlot, extent, MIN_SHAPE } from "./plot.js";
 import { smooth as spread } from "./kde.js";
 import { landscape } from "./landscape.js";
 
-const PAGE = 10, EXAMPLE = { seq: "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG", w: 5, r: 10 };
-const MAX_FILE = 1_000_000;
+const PAGE = 10;
 const stopped = e => e.name === "AbortError";
 let last = "";                              // the latest address, for coming back from another page
+export const lastSearch = () => "#/" + (last && "?" + last);
 
 // What the address leaves out: organism names and target results
 async function complete(q, signal) {
@@ -23,21 +23,17 @@ async function complete(q, signal) {
 
 export async function searchPage(main, params, signal, go) {
   document.title = "PDBMine";
-  if (!params.has("seq") && last && !document.getElementById("seq")) params = new URLSearchParams(last);
   const i = await info();
   if (signal.aborted) return;
   let q = fromParams(params);
-  const example = !q.seq;                   // the address stays "#/" until something is changed
-  if (example) Object.assign(q, { seq: EXAMPLE.seq, w: EXAMPLE.w });
   let want = q.w;                           // the window asked for; a shorter sequence limits it
   const angle = (k, d) => i.options.angles.includes(params.get(k)) ? params.get(k) : d;
   const whole = k => /^\d+$/.test(params.get(k) || "") && +params.get(k) > 0 ? +params.get(k) - 1 : null;
   const boxOf = t => { const v = (t || "").split(",").map(Number); return v.length === 4 && v.every(x => Number.isFinite(x) && Math.abs(x) <= 180) && v[0] !== v[1] && v[2] !== v[3] ? v : null; };
   const sm = Number(params.get("sm"));
-  const st = { r: example ? EXAMPLE.r - 1 : whole("r"), f: whole("window"), all: !params.has("only"), x: angle("x", "phi"), y: angle("y", "psi"), box: boxOf(params.get("box")), offset: 0,
+  const st = { r: whole("r"), f: whole("window"), all: !params.has("only"), x: angle("x", "phi"), y: angle("y", "psi"), box: boxOf(params.get("box")), offset: 0,
     view: params.get("view") === "counts" ? "counts" : "density", sigma: Number.isInteger(sm) && sm >= 5 && sm <= 30 ? sm : 9,
     pin: whole("pin") == null ? null : { r: whole("pin"), f: whole("pinw"), all: whole("pinw") == null } };
-  let start = null;
   let res = null;                           // the results on screen: { q, body, frames, N, W, F, cache }
 
   // ------------------------------------------------------- the query ---
@@ -77,12 +73,6 @@ export async function searchPage(main, params, signal, go) {
     grow();
     if (!on) seq.scrollTop = seq.scrollLeft = 0;
   }
-  const flag = (input, box, message) => {
-    box.textContent = message || "";
-    if (message) { input.setAttribute("aria-invalid", "true"); input.setAttribute("aria-describedby", box.id); }
-    else { input.removeAttribute("aria-invalid"); input.removeAttribute("aria-describedby"); }
-    return !!message;
-  };
   // Waiting and Updating have a place of their own in the header; anything else goes on a line under it
   const tell = (text, button) => {
     const short = text === "Waiting" || text === "Updating";
@@ -177,14 +167,8 @@ export async function searchPage(main, params, signal, go) {
 
   async function readFiles(files) {
     if (!files.length) return;
-    const bad = m => tell(m, null);     // the sequence in the field is still good
-    if (files.length > 1) return bad("Drop one file.");
-    if (files[0].size > MAX_FILE) return bad("The file is larger than 1 MB.");
-    const text = await files[0].text();
-    if (text.includes("\0")) return bad("That file is not text.");
-    const r = cleanSequence(text);
-    if (r.error) return bad(`The file was not used. ${r.error}`);
-    seq.value = r.seq;
+    try { seq.value = await readFile(files); }
+    catch (e) { return tell(e.message, null); }     // the sequence in the field is still good
     grow(); typed();
     update(0);
   }
@@ -298,8 +282,7 @@ export async function searchPage(main, params, signal, go) {
     if (st.box) p.set("box", st.box.join(","));
     if (st.pin) { p.set("pin", st.pin.r + 1); if (!st.pin.all) p.set("pinw", st.pin.f + 1); }
     last = p.toString();
-    if (example && start == null) start = last;
-    history[push ? "pushState" : "replaceState"](null, "", example && last === start ? "#/" : "#/?" + last);
+    history[push ? "pushState" : "replaceState"](null, "", "#/?" + last);
     push = false;
   }
   function setView() {
