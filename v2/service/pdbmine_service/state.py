@@ -5,7 +5,9 @@ import re
 import shutil
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .index import Index
 from .search import BadRequest, Searcher
@@ -15,6 +17,7 @@ SAFE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 
 BUSY = "the server is busy; try again in a moment"
+CLIENT = ContextVar("client", default="")       # the address a request came from; set in app.py
 
 
 class Busy(RuntimeError):
@@ -28,9 +31,9 @@ class State:
             raise ValueError("PDBMINE_WARM must be none, core or all")
         os.makedirs(cfg.results, exist_ok=True)
         self._lock = threading.Lock()
-        self._slots, self._waiting = threading.BoundedSemaphore(cfg.max_concurrent), 0
+        self._running, self._waiting, self._doing = Counter(), Counter(), set()     # by address
         self._exports = threading.BoundedSemaphore(cfg.max_exports)
-        self._reading, self._room = 0, threading.Condition()
+        self._reading, self._line, self._room = 0, [], threading.Condition()
         self._local = threading.local()
         self._checked = time.monotonic()
         self._clear_unfinished()
@@ -78,24 +81,50 @@ class State:
     @contextmanager
     def slot(self, seconds=None, wait=20):
         """A turn to do heavy work, for a limited time. The queue is short, so that waiting requests cannot take all
-        of the threads that also serve the pages."""
-        if not self._slots.acquire(blocking=False):
-            with self._room:
-                if self._waiting >= self.cfg.max_waiting:
+        of the threads that also serve the pages. One address leaves a turn, and half of the queue, for others."""
+        who, cfg = CLIENT.get(), self.cfg
+
+        def free():
+            return self._running.total() < cfg.max_concurrent and self._running[who] < max(1, cfg.max_concurrent - 1)
+        with self._room:
+            if not free():
+                if self._waiting.total() >= cfg.max_waiting or self._waiting[who] >= cfg.max_waiting / 2:
                     raise Busy(BUSY)
-                self._waiting += 1
-            try:
-                if not self._slots.acquire(timeout=wait):
-                    raise Busy(BUSY)
-            finally:
-                with self._room:
-                    self._waiting -= 1
+                self._waiting[who] += 1
+                try:
+                    if not self._room.wait_for(free, wait):
+                        raise Busy(BUSY)
+                finally:
+                    self._less(self._waiting, who)
+            self._running[who] += 1
         self._local.until = time.monotonic() + (seconds or self.cfg.max_seconds)
         try:
             yield
         finally:
             self._local.until = float("inf")
-            self._slots.release()
+            with self._room:
+                self._less(self._running, who)
+                self._room.notify_all()
+
+    @staticmethod
+    def _less(count, who):
+        count[who] -= 1
+        if not count[who]:
+            del count[who]
+
+    @contextmanager
+    def one_each(self, what):
+        """One at a time from an address, of the work that few can do at once."""
+        key = what, CLIENT.get()
+        with self._room:
+            if key in self._doing:
+                raise Busy(f"your last {what} is still being prepared; try again when it is done")
+            self._doing.add(key)
+        try:
+            yield
+        finally:
+            with self._room:
+                self._doing.remove(key)
 
     def check_time(self):
         """Call between steps of heavy work. There is only a limit inside `slot`."""
@@ -104,11 +133,18 @@ class State:
 
     @contextmanager
     def reading(self, n, wait=20):
-        """Memory for n matches: all requests together stay under max_scan."""
+        """Memory for n matches: all requests together stay under max_scan. First come, first served, or a stream of
+        small requests could keep a large one waiting, and the other way around."""
+        me = object()
         with self._room:
-            if not self._room.wait_for(lambda: self._reading + n <= self.cfg.max_scan, wait):
-                raise Busy(BUSY)
-            self._reading += n
+            self._line.append(me)
+            try:
+                if not self._room.wait_for(lambda: self._line[0] is me and self._reading + n <= self.cfg.max_scan, wait):
+                    raise Busy(BUSY)
+                self._reading += n
+            finally:
+                self._line.remove(me)
+                self._room.notify_all()
         try:
             yield
         finally:
@@ -118,14 +154,15 @@ class State:
 
     @contextmanager
     def exporting(self):
-        if not self._exports.acquire(blocking=False):
-            raise Busy("other downloads are being prepared; try again in a moment")
-        try:
-            if self._size("export_") > self.cfg.max_disk:
-                raise Busy("too many downloads are in progress; try again in a few minutes")
-            yield
-        finally:
-            self._exports.release()
+        with self.one_each("download"):
+            if not self._exports.acquire(blocking=False):
+                raise Busy("other downloads are being prepared; try again in a moment")
+            try:
+                if self._size("export_") > self.cfg.max_disk:
+                    raise Busy("too many downloads are in progress; try again in a few minutes")
+                yield
+            finally:
+                self._exports.release()
 
     def _size(self, prefix):
         n = 0

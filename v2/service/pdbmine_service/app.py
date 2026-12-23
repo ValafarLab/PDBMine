@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 from . import __version__, v2
 from .config import Config
 from .search import BadRequest, NotFound
-from .state import Busy, State
+from .state import CLIENT, Busy, State
 from .targets import SearchFailed
 
 log = logging.getLogger("pdbmine.service")
@@ -91,6 +91,7 @@ class ClientLimit:
         if self.active.get(who, 0) >= self.limit:
             return await refuse("too many requests at once; wait for some to finish", 429)(scope, receive, send)
         self.active[who], unfinished = self.active.get(who, 0) + 1, False
+        CLIENT.set(who)
         try:
             await self.app(scope, receive, in_pieces)
         except ConnectionResetError:

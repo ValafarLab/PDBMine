@@ -159,11 +159,15 @@ def test_odd_numbers_and_text(c):
 
 
 def test_limits_are_shared(c, setup):
+    from pdbmine_service.state import CLIENT
     state, q = setup[1], {"sequence": "TLTG", "window": 4}
     old = state.cfg.max_waiting, state.cfg.max_disk, state.cfg.max_scan
     code = lambda path="search", **kw: c.post("/v2/api/" + path, json={**q, **kw}).status_code
-    turns = [state.slot() for _ in range(state.cfg.max_concurrent)]
-    [t.__enter__() for t in turns]
+    turns = []
+    for i in range(state.cfg.max_concurrent):
+        CLIENT.set(f"visitor {i}")
+        turns.append(state.slot())
+        turns[-1].__enter__()
     try:                                    # every turn taken and no room to wait: refused at once, pages still work
         state.cfg.max_waiting = 0
         assert code() == 503 and c.get("/healthz").status_code == 200
@@ -171,8 +175,11 @@ def test_limits_are_shared(c, setup):
         state.cfg.max_waiting = old[0]
         [t.__exit__(None, None, None) for t in turns]
     assert code() == 200
-    with state.exporting(), state.exporting():
-        assert code("export") == 503
+    CLIENT.set("visitor 1")
+    with state.exporting():
+        CLIENT.set("visitor 2")
+        with state.exporting():
+            assert code("export") == 503
     state.cfg.max_disk = -1
     assert code("export") == 503
     state.cfg.max_disk = old[1]
@@ -180,7 +187,48 @@ def test_limits_are_shared(c, setup):
     state.cfg.max_scan = 3                  # a repeated window counts each time it is read
     assert c.post("/v2/api/density", json={"sequence": "AAAAAA", "window": 1, "residue": 0}).status_code == 400
     state.cfg.max_scan = old[2]
-    assert state._reading == 0 and state._waiting == 0
+    assert state._reading == 0 and not state._waiting and not state._running and not state._doing
+
+
+def test_reading_is_first_come_first_served(setup):
+    import threading
+    import time
+    state, order = setup[1], []
+    most = state.cfg.max_scan
+
+    def read(name, n):
+        with state.reading(n):
+            order.append(name)
+            time.sleep(0.02)
+    jobs = [threading.Thread(target=read, args=a) for a in (("large", most), ("small", 1), ("larger", most), ("last", 1))]
+    with state.reading(most):
+        for i, j in enumerate(jobs):
+            j.start()
+            while len(state._line) <= i:
+                time.sleep(0.001)
+    [j.join() for j in jobs]
+    assert order == ["large", "small", "larger", "last"] and state._reading == 0 and not state._line
+
+
+def test_one_address_leaves_room_for_others(c, setup):
+    import contextlib
+
+    from pdbmine_service.state import CLIENT, Busy
+    state, q = setup[1], {"sequence": "TLTG", "window": 4}
+    ask = lambda who, path="search": c.post("/v2/api/" + path, json=q, headers={"x-forwarded-for": who}).status_code
+    CLIENT.set("9.9.9.9")
+    with contextlib.ExitStack() as held:
+        for _ in range(state.cfg.max_concurrent - 1):
+            held.enter_context(state.slot())
+        with pytest.raises(Busy), state.slot(wait=0.01):
+            pass
+        assert ask("8.8.8.8") == 200
+        held.enter_context(state.exporting())
+        assert ask("9.9.9.9", "export") == 503 and ask("8.8.8.8", "export") == 200
+        state._waiting["9.9.9.9"] = state.cfg.max_waiting / 2          # half of the queue
+        assert ask("9.9.9.9") == 503 and ask("8.8.8.8") == 200
+        del state._waiting["9.9.9.9"]
+    assert ask("9.9.9.9", "export") == 200 and not state._running and not state._doing
 
 
 def test_one_address_cannot_take_every_connection():
@@ -272,6 +320,9 @@ def test_slow_request_is_given_up():
 def test_oldest_target_lists_go_first(setup):
     state = setup[1]
     old, state.cfg.max_stored = state.cfg.max_stored, 25
+    for name in os.listdir(state.cfg.results):       # from the tests before this one
+        if name.endswith(".targets"):
+            os.remove(os.path.join(state.cfg.results, name))
     paths = [os.path.join(state.cfg.results, f"{k}.targets") for k in "abc"]
     for i, p in enumerate(paths):
         with open(p, "w") as f:

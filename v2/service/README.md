@@ -24,14 +24,14 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 |---|---|---|
 | `PDBMINE_ROOT_PATH` | | path prefix behind a proxy, e.g. `/PDBMine` |
 | `PDBMINE_WARM` | `core` | read into memory at start: `none`, `core`, or `all`. `all` suits slow disks; the memory limit must exceed the index size |
-| `PDBMINE_MAX_CONCURRENT`, `PDBMINE_MAX_WAITING` | 4, 20 | heavy requests at once, and waiting up to 20 s; others get 503 |
+| `PDBMINE_MAX_CONCURRENT`, `PDBMINE_MAX_WAITING` | 4, 20 | heavy requests at once, and waiting up to 20 s; others get 503. One address can have all but one of the first and half of the second |
 | `PDBMINE_MAX_CONNECTIONS`, `PDBMINE_MAX_PER_CLIENT` | 60, 24 | connections in all, and requests at once from one address (the last one in `X-Forwarded-For`; an IPv6 /64 counts as one) |
 | `PDBMINE_MAX_SECONDS` | 60 | time for one request; exports get five times this |
 | `PDBMINE_MAX_SCAN` | 30,000,000 | fragments read at once, by all requests together |
 | `PDBMINE_MAX_PAGE` | 50,000 | residues in one JSON answer |
 | `PDBMINE_MAX_EXPORT_ROWS`, `PDBMINE_MAX_V1_RESIDUES` | 5,000,000 | size of one export; the second is for the `v1` format |
 | `PDBMINE_MAX_V1_FILES` | 1,000,000 | matches in one `v1` export, where each is a file |
-| `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once, and disk held by those not yet downloaded |
+| `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once (one for each address), and disk held by those not yet downloaded |
 | `PDBMINE_MAX_DOWNLOAD`, `PDBMINE_MAX_STALL` | 1800, 60 | seconds one download may take, and that a visitor may take to send a request or accept 64 KB |
 | `PDBMINE_MAX_STORED` | 1 GB | target lists kept; the oldest are removed first |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long target lists are kept |

@@ -120,12 +120,13 @@ class Targets:
             if not self._queue.acquire(blocking=False):
                 raise Busy(busy)
             try:
-                if not self._one.acquire(timeout=60):
-                    raise Busy(busy)
-                try:
-                    chains, found = self._search(s, seqs, identity, coverage)
-                finally:
-                    self._one.release()
+                with self.state.one_each("sequence search"):
+                    if not self._one.acquire(timeout=60):
+                        raise Busy(busy)
+                    try:
+                        chains, found = self._search(s, seqs, identity, coverage)
+                    finally:
+                        self._one.release()
             finally:
                 self._queue.release()
             with open(path + ".tmp", "w") as f:
