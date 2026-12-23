@@ -33,7 +33,9 @@ class State:
         self._lock = threading.Lock()
         self._running, self._waiting, self._doing = Counter(), Counter(), set()     # by address
         self._exports = threading.BoundedSemaphore(cfg.max_exports)
-        self._reading, self._line, self._room = 0, [], threading.Condition()
+        self._reading, self._room = 0, threading.Condition()
+        self._line, self._readers = [], Counter()        # who waits for memory, and who has some, by address,
+        self._turn, self._served = 0, {}        # and the last turn each of these got
         self._local = threading.local()
         self._checked = time.monotonic()
         self._clear_unfinished()
@@ -133,24 +135,39 @@ class State:
 
     @contextmanager
     def reading(self, n, wait=20):
-        """Memory for n matches: all requests together stay under max_scan. First come, first served, or a stream of
-        small requests could keep a large one waiting, and the other way around."""
-        me = object()
+        """Memory for n matches: all requests together stay under max_scan. Addresses take turns, so that one with many
+        large searches holds up others for one of them at most."""
+        who = CLIENT.get()
+        me = who, object()
+
+        def my_turn():      # the first in line, of those served longest ago or not at all
+            first = min(self._line, key=lambda one: self._served.get(one[0], 0))
+            return first is me and self._reading + n <= self.cfg.max_scan
         with self._room:
             self._line.append(me)
             try:
-                if not self._room.wait_for(lambda: self._line[0] is me and self._reading + n <= self.cfg.max_scan, wait):
+                if not self._room.wait_for(my_turn, wait):
                     raise Busy(BUSY)
                 self._reading += n
+                self._readers[who] += 1
+                self._turn += 1
+                self._served[who] = self._turn
             finally:
                 self._line.remove(me)
+                self._forget(who)
                 self._room.notify_all()
         try:
             yield
         finally:
             with self._room:
                 self._reading -= n
+                self._less(self._readers, who)
+                self._forget(who)
                 self._room.notify_all()
+
+    def _forget(self, who):
+        if not self._readers[who] and all(one[0] != who for one in self._line):
+            self._served.pop(who, None)
 
     @contextmanager
     def exporting(self):

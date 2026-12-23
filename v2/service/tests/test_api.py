@@ -190,24 +190,31 @@ def test_limits_are_shared(c, setup):
     assert state._reading == 0 and not state._waiting and not state._running and not state._doing
 
 
-def test_reading_is_first_come_first_served(setup):
+@pytest.mark.parametrize("who, expected", [("aaaa", "0123"), ("aaab", "3012"), ("abab", "1032"), ("bbaa", "0213")])
+def test_addresses_take_turns_reading(setup, who, expected):
+    """While `a` is reading, four more ask; the address served longest ago goes first."""
     import threading
     import time
+
+    from pdbmine_service.state import CLIENT
     state, order = setup[1], []
     most = state.cfg.max_scan
 
     def read(name, n):
+        CLIENT.set(who[name])
         with state.reading(n):
             order.append(name)
             time.sleep(0.02)
-    jobs = [threading.Thread(target=read, args=a) for a in (("large", most), ("small", 1), ("larger", most), ("last", 1))]
+    jobs = [threading.Thread(target=read, args=(i, most)) for i in range(4)]
+    CLIENT.set("a")
     with state.reading(most):
         for i, j in enumerate(jobs):
             j.start()
             while len(state._line) <= i:
                 time.sleep(0.001)
     [j.join() for j in jobs]
-    assert order == ["large", "small", "larger", "last"] and state._reading == 0 and not state._line
+    assert "".join(map(str, order)) == expected and state._reading == 0 and not state._line
+    assert not state._readers and not state._served
 
 
 def test_one_address_leaves_room_for_others(c, setup):
