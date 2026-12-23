@@ -62,7 +62,7 @@ export function homePage(main, signal, go) {
   for (const t of ["dragleave", "drop"]) box.addEventListener(t, () => box.classList.remove("drop"));
   box.addEventListener("drop", e => { if (e.dataTransfer.files.length) { e.preventDefault(); use(e.dataTransfer.files); } });
 
-  main.replaceChildren(h("div", { class: "home" }, h("h1", {}, "Backbone angles across the PDB"),
+  main.replaceChildren(h("div", { class: "welcome" }, h("div", {}, h("h1", {}, "Welcome to PDBMine"), h("p", {}, "Explore backbone angles across the PDB."))), h("div", { class: "home" },
     h("div", { role: "search" }, h("label", { for: "start" }, "Sequence or PDB ID"), box, error, h("div", { class: "go" }, submit, choose, file)),
     h("div", { class: "examples", role: "group", "aria-labelledby": "examples" }, h("p", { id: "examples", class: "label" }, "Examples"),
       h("div", { class: "tools" }, h("a", { class: "btn tall", href: `#/?seq=${UBIQUITIN}&w=5&r=10` }, "Ubiquitin"), h("a", { class: "btn tall", href: "#/protein/1IRO" }, "1IRO")))));

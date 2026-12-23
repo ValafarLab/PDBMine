@@ -272,8 +272,11 @@ h1 { font: 500 34px/40px var(--serif); }
 .problem p { color: var(--err); margin-bottom: 8px; }
 
 /* The start page */
-main > .home { max-width: 760px; padding-top: 64px; }
-.home h1 { margin-bottom: 24px; }
+main > .welcome { max-width: none; margin: 0 -24px; padding: 48px 24px; background: var(--sel); }
+.welcome > div { max-width: 760px; margin: 0 auto; }
+.welcome h1 { font-size: 48px; line-height: 56px; color: var(--ac); }
+.welcome p { font: 400 24px/30px var(--serif); margin-top: 8px; }
+main > .home { max-width: 760px; padding-top: 32px; }
 .home label { display: block; margin-bottom: 4px; }
 .home textarea { border: 2px solid var(--tx); padding: 12px; font-size: 20px; line-height: 28px; overflow-wrap: anywhere; resize: none; }
 .home textarea.drop { outline: 2px solid var(--ac); outline-offset: 2px; }
@@ -465,7 +468,10 @@ dialog form { display: flex; flex-direction: column; width: 100%; min-height: 0;
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (max-width: 700px) {
-  main > .home { padding-top: 40px; }
+  main > .welcome { margin: 0 -12px; padding: 28px 12px 24px; }
+  .welcome h1 { font-size: 34px; line-height: 40px; }
+  .welcome p { font-size: 20px; line-height: 28px; }
+  main > .home { padding-top: 24px; }
   .home textarea { font-size: 16px; line-height: 24px; }
   .home .btn.main { flex: 1; }
 }

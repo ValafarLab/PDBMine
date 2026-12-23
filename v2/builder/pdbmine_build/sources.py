@@ -1,9 +1,11 @@
 """Remote PDB sources: the holdings list (for incremental sync), single-entry downloads, RCSB clusters."""
 import gzip
+import http.client
 import json
 import logging
 import os
 import re
+import time
 import urllib.request
 
 from .defs import CLUSTER_LEVELS, HOLDINGS_LAST_MODIFIED, MMCIF_PATH, PDB_FILES, RCSB_CLUSTERS
@@ -11,12 +13,19 @@ from .defs import CLUSTER_LEVELS, HOLDINGS_LAST_MODIFIED, MMCIF_PATH, PDB_FILES,
 log = logging.getLogger("pdbmine")
 PDB_ID = re.compile(r"[0-9A-Za-z_]{4,12}")       # ids become file names, so nothing else is accepted
 UA = {"User-Agent": "pdbmine-build"}
+PAUSE = 20      # seconds before trying a download again
 
 
-def _get(url, timeout=120):
+def _get(url, timeout=120, tries=3):
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    for left in range(tries - 1, -1, -1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if not left or getattr(e, "code", 0) == 404:
+                raise
+            time.sleep(PAUSE)
 
 
 def holdings_last_modified():
@@ -56,6 +65,8 @@ def sequence_clusters(levels=CLUSTER_LEVELS):
         for i, line in enumerate(text.splitlines()):
             for member in line.split():
                 m[member.upper()] = i
+        if not m:
+            raise ValueError(f"the {pct}% cluster file is empty")
         out[pct] = m
-        log.info("clusters %d%%: %d clusters, %d entities", pct, i + 1 if text else 0, len(m))
+        log.info("clusters %d%%: %d clusters, %d entities", pct, i + 1, len(m))
     return out

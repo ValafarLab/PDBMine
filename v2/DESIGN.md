@@ -50,7 +50,7 @@ A researcher arrives with a protein and asks what the PDB says about its backbon
 3. **One residue**, chosen in the landscape, fills three columns: the residue and its numbers, its Ramachandran plot, its matches.
 
 - Hierarchy comes from size, type and 2px black rules above sections. There are no cards, panels or shadows.
-- Below the header, garnet means "selected", "you can act on this" or, in the landscape and plots, "dense". It is never decoration.
+- Below the header, garnet means "selected", "you can act on this" or, in the landscape and plots, "dense". It is never decoration; the one exception is the welcome heading.
 - Serif for headings, sans for controls and tables, mono for every sequence and number.
 - Anything used less often sits behind a disclosure button, closed at first. Defaults are never written out: only what a visitor has changed appears.
 
@@ -69,7 +69,7 @@ The palette is the University of South Carolina's (sc.edu, Communications toolbo
   --bi: #767676;      /* control borders, plot frame, count bars */
   --ac: #73000A;      /* garnet: the header, links, selection, focus */
   --on-ac: #FFFFFF;
-  --sel: #FFF2E3;     /* sandstorm: selected window, marked row */
+  --sel: #FFF2E3;     /* sandstorm: selected window, marked row, start page welcome band */
   --err: #B3261E;
   --he: #466A9F;      /* atlantic, helix: H G I */
   --st: #65780B;      /* horseshoe, strand: E B */
@@ -112,6 +112,8 @@ body { font: 16px/25px var(--sans); }
 |---|---|---|---|
 | Residue name ("Gly 10") | serif | 34/40 | 500 |
 | Page title (Protein, API, About) | serif | 34/40 | 500 |
+| Welcome heading | serif | 48/56, phone 34/40 | 500 |
+| Welcome line | serif | 24/30, phone 20/28 | 400 |
 | Wordmark | serif | 30/36 | 500 |
 | Section heading | serif | 24/30 | 500 |
 | Plot title ("Ramachandran plot") | serif | 24/30 | 500 |
@@ -203,10 +205,10 @@ White, 1px `--bi`, 9px 12px padding, 16px text, label above in 14/20 600. Invali
 
 ### Start page
 
-One column, 760px at most, centred, its text left-aligned; 64px above it, 40px on phones.
+One column, 760px at most, centred, its text left-aligned, below a full-width `--sel` welcome band; 32px between them, 24px on phones.
 
-1. `h1`: **Backbone angles across the PDB**. No text under it.
-2. After 24px the label "Sequence or PDB ID" and the field: mono 20/28, 3 rows (phones 16/24, 4 rows), growing to 8, then scrolling; 2px `--tx` border, 12px padding, no placeholder.
+1. In the band, `h1` **Welcome to PDBMine** in `--ac`, then after 8px **Explore backbone angles across the PDB.** Sizes as in Typography; padding 48px, on phones 28px above and 24px below.
+2. The label "Sequence or PDB ID" and the field: mono 20/28, 3 rows (phones 16/24, 4 rows), growing to 8, then scrolling; 2px `--tx` border, 12px padding, no placeholder.
 3. After 12px `Search` (Primary) and `Choose file`, 44px high. On phones `Search` fills the row.
 4. After 48px a 2px `--tx` rule and "Examples": `Ubiquitin` (results, window 5, residue 10) and `1IRO` (its protein page).
 
@@ -545,13 +547,13 @@ For interaction and accessibility detail use the `ui-ux-pro-max` skill. This fil
 - Put a number on screen only if it came from the API or, like the density peak, is computed from its counts. The 50, 80 and 95% regions and the smoothing default are settings, not data.
 - Keep the filters in use, the URL and the results in step at all times.
 - Use a 2px black rule to start a section, and white space inside it.
-- Below the header, keep garnet for selection, links, focus, the primary button and density.
+- Below the header, keep garnet for selection, links, focus, the primary button and density. The one exception is the welcome heading.
 - Give every hover readout a tap and a keyboard equivalent.
 - Leave old results on screen while new ones load.
 
 ## Don't
 
-- No subtitles, intro lines, taglines, helper captions, how-to text or "how to read this" notes. Headings, content and control labels only.
+- No subtitles, intro lines, taglines, helper captions, how-to text or "how to read this" notes. Headings, content and control labels only. The one exception is the start page's welcome line.
 - No annotations, tags or callouts on charts: axis ticks, axis names, counts, legends, the color bar and the marks above only.
 - No animation, spinners, skeletons or toasts. The one transition is the 150ms plot cross-fade, and not under reduced motion. No entrance effects.
 - No cards, shadows, rounded corners, glass effects or gradient backgrounds, purple-to-blue heroes included.

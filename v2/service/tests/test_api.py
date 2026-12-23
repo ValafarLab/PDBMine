@@ -262,12 +262,20 @@ def test_one_address_cannot_take_every_connection():
             return asyncio.create_task(limit({"type": "http", "path": path, "headers": [(b"x-forwarded-for", via)]}, None, send))
         # the first part is whatever the visitor sent, and must not help
         jobs = [call(b"1.1.1.1, 9.9.9.9"), call(b"2.2.2.2, 9.9.9.9"), call(b"3.3.3.3, 9.9.9.9"), call(b"8.8.8.8"),
-                call(b"9.9.9.9", "/web/app.js")]
+                call(b"9.9.9.9", "/PDBMine/web/app.js"), call(b"9.9.9.9", "/")]     # a page's file waits; only so many may
         await asyncio.sleep(0.01)
         assert codes == [429, 429]
         hold.set()
         await asyncio.gather(*jobs)
-        assert codes == [429, 429, 200, 200, 200] and not limit.active
+        assert codes == [429, 429, 200, 200, 200, 200] and not limit.active and not limit.waiting
+        hold.clear()
+        limit.patience = 0.05
+        jobs = [call(b"9.9.9.9"), call(b"9.9.9.9"), call(b"9.9.9.9", "/")]
+        await asyncio.wait_for(jobs[2], 2)          # not forever
+        assert codes[6:] == [429]
+        hold.set()
+        await asyncio.gather(*jobs)
+        assert not limit.active and not limit.waiting
     asyncio.run(run())
     from pdbmine_service.app import _network
     assert _network("2001:db8::1") == _network("2001:db8::ffff") != _network("2001:db8:0:1::1")

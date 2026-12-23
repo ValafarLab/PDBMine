@@ -63,11 +63,20 @@ docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build
   changed. `update` compares the cache with the PDB's list of last-modified dates, so a missed
   week catches up on its own; it refuses implausibly large changes (a PDB-wide remediation) and
   suggests a full build instead.
+- `update` finishes what an interrupted run left, and stops without changing anything if more than `--max-removed`
+  entries are missing from the PDB's list. `--max-memory GB` is for small servers: entries over 10 MB compressed run one
+  at a time, and one that needs more memory is left out (or left without secondary structure) and named in the log.
 - Each run publishes a dated release under `releases/` and then points `releases/current` at it in one
   step. A release that lost more than 2% of entries or rows compared with `current` is refused and
   `current` stays as it was. The newest three releases are kept.
 - Tier 1 (everything but secondary structure and accessibility) takes about 15 minutes for the whole
   PDB on 20 cores; DSSP takes most of the rest of the build.
+
+### Every week, on the web server
+
+`update/update.sh` runs the update, builds the index, waits until the service has switched to it, and removes the old
+release. It stops before changing anything if there is too little disk space, and the site keeps the previous data
+if any step fails. `update/pdbmine-update.service` and `.timer` run it on Wednesdays, after the PDB's weekly release.
 
 ## Taking data out
 

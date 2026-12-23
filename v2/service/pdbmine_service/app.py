@@ -61,10 +61,25 @@ def _network(address):
 
 class ClientLimit:
     """Refuse an address that already has many requests in progress. An answer counts until it is sent, and a visitor
-    who stops taking it is disconnected. This has to be outermost: only uvicorn's own `send` leads to the connection."""
+    who stops taking it is disconnected. This has to be outermost: only uvicorn's own `send` leads to the connection.
+    The files of a page wait for their turn: people behind one address open the site together, and a page that misses
+    one file stays blank."""
 
-    def __init__(self, app, limit, stall=60):
-        self.app, self.limit, self.stall, self.active = app, limit, stall, {}
+    def __init__(self, app, limit, stall=60, patience=5):
+        self.app, self.limit, self.stall, self.patience, self.active, self.waiting = app, limit, stall, patience, {}, {}
+
+    async def _turn(self, who):
+        if self.waiting.get(who, 0) >= self.limit // 2:
+            return
+        self.waiting[who] = self.waiting.get(who, 0) + 1
+        try:
+            end = asyncio.get_running_loop().time() + self.patience
+            while self.active.get(who, 0) >= self.limit and asyncio.get_running_loop().time() < end:
+                await asyncio.sleep(0.02)
+        finally:
+            self.waiting[who] -= 1
+            if not self.waiting[who]:
+                del self.waiting[who]
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -98,6 +113,8 @@ class ClientLimit:
                 await asyncio.sleep(0.05)
                 waited += 0.05
             unfinished = False
+        if self.active.get(who, 0) >= self.limit and (scope["path"].endswith("/") or "/web/" in scope["path"]):
+            await self._turn(who)
         if self.active.get(who, 0) >= self.limit:
             return await refuse("too many requests at once; wait for some to finish", 429)(scope, receive, send)
         self.active[who], unfinished = self.active.get(who, 0) + 1, False
