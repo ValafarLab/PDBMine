@@ -16,7 +16,7 @@ One row per residue, per model, per conformation, for every protein chain in eve
 |---|---|
 | Position | entry, model, chain (label and author ids), entity, sequence position against the full sequence, author numbering |
 | Conformation | altloc label, number of conformations, first / majority flags, conformation occupancy, microheterogeneity flag |
-| Residue | name, one-letter code (modified residues map to their parent; D-amino acids and unknowns to X), modified flag |
+| Residue | name, one-letter code (modified residues map to their parent in the PDB's chemical dictionary; D and beta amino acids and unknowns to X), modified flag |
 | Angles | phi, psi, omega, chi1–chi4 |
 | Quality | CA B-factor and occupancy |
 | Structure (DSSP 4) | 8-state secondary structure, accessibility, relative accessibility |
@@ -66,6 +66,9 @@ docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build
 - `update` finishes what an interrupted run left, and stops without changing anything if more than `--max-removed`
   entries are missing from the PDB's list. `--max-memory GB` is for small servers: entries over 10 MB compressed run one
   at a time, and one that needs more memory is left out (or left without secondary structure) and named in the log.
+- Parents of modified residues are listed in `builder/pdbmine_build/parents.tsv`. To pick up newly released ones, run
+  `builder/tools/make_parents.py`, rebuild the image and run `relabel --cache /w/cache`: it corrects the cache without
+  reading the PDB files again, and the next `update` publishes it.
 - Each run publishes a dated release under `releases/` and then points `releases/current` at it in one
   step. A release that lost more than 2% of entries or rows compared with `current` is refused and
   `current` stays as it was. The newest three releases are kept.

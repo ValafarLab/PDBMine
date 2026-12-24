@@ -96,5 +96,20 @@ def read_table(cache, stage, pdb_id):
     return pq.read_table(pp) if os.path.exists(pp) else None
 
 
+def relabel(cache, pdb_id, parents):
+    """Give the modified residues of a cached entry the letters in `parents`. Returns how many changed."""
+    pp, _ = paths(cache, "t1", pdb_id)
+    t = pq.read_table(pp, columns=["resname", "aa"])
+    old = t["aa"].to_pylist()
+    new = [parents.get(name, aa) for name, aa in zip(t["resname"].to_pylist(), old)]
+    n = sum(a != b for a, b in zip(old, new))
+    if n:
+        t = pq.read_table(pp)
+        i = t.schema.get_field_index("aa")
+        t = t.set_column(i, t.schema.field(i), pa.array(new, t.schema.field(i).type))
+        _write_atomic(pp, lambda p: pq.write_table(t, p, compression="zstd"))
+    return n
+
+
 def to_table(columns, schema):
     return pa.Table.from_pydict(columns, schema=schema)

@@ -88,6 +88,29 @@ def test_water_reusing_residue_number():
     assert list(r.is_first_conformer) == [True, False] and r.is_major_conformer.sum() == 1
 
 
+def test_modified_residues_get_the_letter_of_their_parent():
+    from pdbmine_build.geometry import one_letter
+    assert [one_letter(n, {}) for n in ("LYS", "MSE", "DM0", "PCA", "SEP")] == [
+        ("K", False), ("M", True), ("K", True), ("Q", True), ("S", True)]
+    # D residue, unknown residue, beta amino acid: phi and psi cannot be compared with those of a normal residue
+    assert [one_letter(n, {"DAL": "D-PEPTIDE LINKING"}) for n in ("DAL", "UNK", "B3K")] == [("X", True)] * 3
+
+
+def test_relabel_changes_only_the_letters(tmp_path, monkeypatch):
+    from pdbmine_build import cli
+    c = str(tmp_path)
+    run_stage("t1", [f("1ejg"), f("1d3z")], c, 1)
+    old, meta = cache.read_table(c, "t1", "1EJG"), cache.read_meta(c, "t1", "1EJG")
+    monkeypatch.setattr(cli, "PARENTS", {"THR": "Z"})
+    cli.main(["relabel", "--cache", c, "--workers", "2"])
+    new = cache.read_table(c, "t1", "1EJG")
+    assert new.drop(["aa"]) == old.drop(["aa"]) and new.schema == old.schema and cache.read_meta(c, "t1", "1EJG") == meta
+    assert [b if n != "THR" else "T" for n, b in zip(new["resname"].to_pylist(), new["aa"].to_pylist())] == old["aa"].to_pylist()
+    assert new["aa"].to_pylist().count("Z") == old["resname"].to_pylist().count("THR") > 0
+    assert os.path.exists(tmp_path / "unpublished")         # so that the next update publishes it
+    assert cache.relabel(c, "1EJG", {"THR": "Z"}) == 0
+
+
 def test_no_protein():
     entry, chains, df = t1_df("1aw4")
     assert len(df) == 0 and chains == []

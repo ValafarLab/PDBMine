@@ -3,12 +3,15 @@
   build     full build from a local mmCIF mirror (the one-off initial build)
   update    incremental update from the PDB website: fetch new/changed entries, drop removed ones
   assemble  publish a release from the cache
+  relabel   apply a new parents.tsv to the cache, without reading the PDB files again; the next update publishes it
   export    take a filtered copy of a release (date cutoff, exclusions, conformations)
   status    show what the cache and current release contain
 """
 import argparse
+import functools
 import json
 import logging
+import multiprocessing as mp
 import os
 import shutil
 import sys
@@ -18,6 +21,7 @@ from .assemble import assemble, prune
 from .defs import SCHEMA_VERSION
 from .entry import pdb_id_from_path
 from .export import CONFORMERS, export
+from .geometry import PARENTS
 from .pipeline import run_stage, versions
 from .sources import download_entry, holdings_last_modified, sequence_clusters
 
@@ -146,6 +150,15 @@ def cmd_assemble(args):
     _publish(args, {"source": "assemble"})
 
 
+def cmd_relabel(args):
+    ids = cache.cached_ids(args.cache, "t1")
+    with mp.Pool(args.workers) as pool:
+        counts = pool.map(functools.partial(cache.relabel, args.cache, parents=PARENTS), ids, chunksize=200)
+    if any(counts):
+        open(os.path.join(args.cache, "unpublished"), "w").close()
+    log.info("relabel: %d residues in %d of %d entries", sum(counts), sum(map(bool, counts)), len(ids))
+
+
 def cmd_export(args):
     rel = os.path.realpath(args.release)
     print(json.dumps(export(rel, args.out, args.cutoff, args.cutoff_field, args.exclude, args.conformers,
@@ -206,6 +219,11 @@ def main(argv=None):
     a = sub.add_parser("assemble", help="publish a release from the cache")
     common(a)
     a.set_defaults(fn=cmd_assemble)
+
+    r = sub.add_parser("relabel", help="apply a new table of modified residues to the cache")
+    common(r, releases=False)
+    r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    r.set_defaults(fn=cmd_relabel)
 
     e = sub.add_parser("export", help="filtered copy of a release")
     e.add_argument("--release", required=True, help="a release directory, e.g. RELEASES/current")
