@@ -368,6 +368,43 @@ def test_a_visitor_who_stops_reading_is_disconnected(setup):
             assert not app.active and not server.server_state.connections
 
 
+def test_a_slow_visitor_gets_the_end_of_a_file(tmp_path):
+    """A file response is cancelled once everything is handed over, which is not a reason to disconnect."""
+    import asyncio
+
+    from fastapi.responses import FileResponse
+
+    from pdbmine_service.app import ClientLimit
+    (tmp_path / "file").write_bytes(b"x" * 1000)
+
+    class Connection:
+        def __init__(self):
+            self.transport, self.aborted, self.polls, self.done = self, False, 0, asyncio.Event()
+
+        def abort(self):
+            self.aborted = True
+
+        def get_write_buffer_size(self):        # the end leaves only after a while
+            self.polls += 1
+            return 1000 if self.polls < 4 else 0
+
+        async def send(self, msg):
+            if msg["type"] == "http.response.body":
+                self.done.set()
+
+        async def receive(self):        # like uvicorn, which reports a finished answer as a disconnect
+            await self.done.wait()
+            return {"type": "http.disconnect"}
+
+    async def run():
+        c = Connection()
+        scope = {"type": "http", "method": "GET", "path": "/", "headers": [], "client": ("1.1.1.1", 1), "asgi": {"spec_version": "2.3"}}
+        limit = ClientLimit(FileResponse(tmp_path / "file"), 2)
+        await limit(scope, c.receive, c.send)
+        assert c.polls == 4 and not c.aborted and not limit.active
+    asyncio.run(run())
+
+
 def test_website_under_a_prefix(setup):
     """What the README tells the proxy to do: it keeps the prefix."""
     cfg = replace(setup[1].cfg, root_path="/PDBMine", results=str(setup[2] / "results_prefix"))

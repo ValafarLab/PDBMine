@@ -107,12 +107,6 @@ class ClientLimit:
                     raise ConnectionResetError("the visitor stopped reading") from None
             if msg["type"] == "http.response.start" or msg.get("more_body", False):
                 return
-            waited = 0      # the last piece can still be on its way
-            while transport and transport.get_write_buffer_size():
-                if waited >= self.stall:
-                    raise ConnectionResetError("the visitor stopped reading")
-                await asyncio.sleep(0.05)
-                waited += 0.05
             unfinished = False
         if self.active.get(who, 0) >= self.limit and (scope["path"].endswith("/") or "/web/" in scope["path"]):
             await self._turn(who)
@@ -122,6 +116,15 @@ class ClientLimit:
         CLIENT.set(who)
         try:
             await self.app(scope, receive, in_pieces)
+            # The last piece can still be on its way. `in_pieces` cannot wait for it: a file response is cancelled as
+            # soon as it has handed over everything
+            waited = 0
+            while not unfinished and transport and transport.get_write_buffer_size():
+                if waited >= self.stall:
+                    unfinished = True
+                    raise ConnectionResetError("the visitor stopped reading")
+                await asyncio.sleep(0.05)
+                waited += 0.05
         except ConnectionResetError:
             log.info("dropped a visitor who stopped reading")
         finally:
