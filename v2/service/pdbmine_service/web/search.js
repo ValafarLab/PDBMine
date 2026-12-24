@@ -1,7 +1,8 @@
 // The search page: one live page. The query is in the header; everything below follows it.
-import { ANGLES, GROUPS, api, deg, disclosure, download, flag, getJson, h, info, minus, num, organism, pager, plural, problem, replace, residueName, save, say, structureTable } from "./ui.js";
+import { ANGLES, GROUPS, api, deg, disclosure, flag, getJson, h, info, minus, num, organism, pager, plural, problem, replace, residueName, save, say, structureTable } from "./ui.js";
 import { changes, cleanSequence, copy, fromParams, isPdbId, readFile, toBody, toParams } from "./query.js";
 import { filterSentence, openEditor } from "./filters.js";
+import { downloadButton, downloadError, downloadsFrom } from "./download.js";
 import { anglePlot, extent, MIN_SHAPE } from "./plot.js";
 import { smooth as spread } from "./kde.js";
 import { landscape } from "./landscape.js";
@@ -247,7 +248,7 @@ export async function searchPage(main, params, signal, go) {
     h("div", { class: "axes" }, h("div", { class: "seg", role: "group", "aria-label": "View" }, kinds), area, pngOf(plot, () => st), disclosure("options", "Plot options", options, false)), options, selection);
   const drawTitle = () => { plotTitle.textContent = st.x === "phi" && st.y === "psi" ? "Ramachandran plot" : `${ANGLES[st.x]} and ${ANGLES[st.y]} plot`; };
   const none = h("p", { class: "pad", hidden: true }, "No matches in any window.");
-  const work = h("div", { class: "work", hidden: true }, stripBox, none, h("div", { class: "lower" }, picker, fig, matchesBox));
+  const work = h("div", { class: "work", hidden: true }, downloadError, stripBox, none, h("div", { class: "lower" }, picker, fig, matchesBox));
 
   const bar = h("div", { class: "qbar" }, h("div", { class: "qseq" }, qbox),
     h("div", { class: "qwin" }, h("div", { class: "qbox", role: "group", "aria-label": "Window size" }, h("label", { for: "w" }, "Window size"), h("div", { class: "stepper" }, less, w, more), wError)), filters);
@@ -293,7 +294,17 @@ export async function searchPage(main, params, signal, go) {
     smooth.disabled = !plot.shaped;
   }
 
-  let strip = null, figure = null, chosen = null;    // figure: the density answer on screen; chosen: counts inside the box
+  const shorten = t => t.length > 24 ? `${t.slice(0, 12)}…${t.slice(-6)}` : t;
+  // What a download of the results on screen would hold
+  function toDownload() {
+    if (signal.aborted || !res?.frames.some(f => f.matches)) return null;
+    const f = st.f, inside = st.box ? ", in selection" : "";
+    return { f, inside, body: { ...res.body, ...(st.box ? { region: region() } : {}) }, single: res.F === 1, area: !!st.box,
+      whole: st.box ? `Windows covering ${who(st)}${inside}` : `Whole sequence, ${plural(res.F, "window")}`, fragment: shorten(res.frames[f].sequence),
+      empty: !res.frames[f].matches || (!!st.box && page?.frame === f && !page.total) };
+  }
+
+  let shown = false, strip = null, figure = null, chosen = null;    // figure: the density answer on screen; chosen: counts inside the box
   function show() {
     const { frames, N, F, W } = res, most = Math.max(...frames.map(f => f.matches));
     work.hidden = false;
@@ -306,8 +317,11 @@ export async function searchPage(main, params, signal, go) {
     if (st.pin && st.pin.r >= N) st.pin = null;
     if (st.pin && !st.pin.all && !covering(st.pin.r).includes(st.pin.f)) st.pin = { r: st.pin.r, f: covering(st.pin.r)[0], all: true };
     strip?.stop();
-    strip = landscape(res, most, st.sigma, r => pick(r), preview);
+    strip = landscape(res, most, st.sigma, r => pick(r), preview, downloadButton);
     stripBox.replaceChildren(strip.el);
+    downloadsFrom(toDownload);
+    if (shown) downloadError.replaceChildren();
+    shown = true;
     none.hidden = !!most;
     for (const x of [picker, fig, matchesBox]) x.hidden = !most;
     if (!most) { strip.select(-1, -1); document.title = "PDBMine"; return remember(); }
@@ -492,7 +506,7 @@ export async function searchPage(main, params, signal, go) {
     if (e.key === "Escape") { e.preventDefault(); drawSelection(); }
   });
   selection.addEventListener("focusout", e => { if (e.target.matches("input") && !selection.contains(e.relatedTarget) && !selection.contains(document.activeElement)) applyEnds(); });
-  let codesOpen = false, exportOpen = false, exportOne = false;
+  let codesOpen = false;
   const codes = d => {
     const panel = h("div", {}, structureTable(d.ss, d.ss_missing));
     return [disclosure("codes", "DSSP codes", panel, codesOpen, on => { codesOpen = on; }), panel];
@@ -541,23 +555,8 @@ export async function searchPage(main, params, signal, go) {
     matchesBox.removeAttribute("aria-busy");
   }
   function drawMatches() {
-    const frag = page.sequence, short = frag.length > 24 ? `${frag.slice(0, 12)}…${frag.slice(-6)}` : frag, at = Math.max(0, Math.min(res.W - 1, st.r - page.frame));
+    const short = shorten(page.sequence), at = Math.max(0, Math.min(res.W - 1, st.r - page.frame));
     marked = null; plot.mark(null);
-    const inside = st.box ? ", in selection" : "";
-    const scope = h("select", { "aria-label": "Export", "data-key": "scope", onchange: () => { exportOne = scope.value === "one"; } },
-      h("option", { value: "all" }, st.box ? `Windows covering ${residueName(res.q.seq[st.r], st.r)}${inside}` : `Whole sequence, ${plural(res.F, "window")}`),
-      h("option", { value: "one", selected: exportOne }, `Window ${page.frame + 1}${inside}`));
-    const exportError = h("div", {});
-    const save1 = format => h("button", { class: "btn", "data-key": format, onclick: async e => {
-      const b = e.currentTarget, text = b.textContent;
-      b.disabled = true; b.textContent = "Exporting"; say("Exporting"); exportError.replaceChildren();
-      try {
-        await download(await api("export", { ...res.body, format, ...(scope.value === "one" ? { frame: page.frame } : {}), ...(st.box ? { region: region() } : {}) }, signal), "pdbmine." + (format === "v1" ? "tar" : format));
-        say("Exported");
-      } catch (x) { if (!stopped(x)) exportError.replaceChildren(problem(x.message)); }
-      b.disabled = false; b.textContent = text;
-    } }, { csv: "CSV", parquet: "Parquet", v1: "v1 format" }[format]);
-    const panel = h("div", { class: "export" }, h("div", { class: "tools" }, res.F > 1 ? scope : null, ["csv", "parquet", "v1"].map(x => save1(x))), exportError);
     const turn = o => { st.offset = o; loadMatches().then(() => { if (matchesBox.getBoundingClientRect().top < 0) matchesBox.scrollIntoView(); }); };
     const names = [`φ at ${page.frame + at + 1}`, `ψ at ${page.frame + at + 1}`], ens = page.matches.some(m => m.model !== 1);
     const cols = ["Entry", ens ? "Model" : null, res.q.conformers === "all" ? "Conformation" : null, "Organism", "Resolution", "Position", ...names, "Structure"].filter(Boolean);
@@ -574,8 +573,7 @@ export async function searchPage(main, params, signal, go) {
     };
     const body = h("tbody", {}, page.matches.map((m, k) => h("tr", { tabindex: k ? "-1" : "0", "data-row": k }, cols.map(c => cell(m, c)))));
     rowKeys(body, k => [page.matches[k].residues[st.x][at], page.matches[k].residues[st.y][at]]);
-    replace(matchesBox, h("div", { class: "bar" }, h("div", { class: "mhead" }, h("h2", { id: "mh" }, "Matches"), h("span", { class: "mono", id: "mw" }, `${short}, window ${page.frame + 1}`)),
-      page.total ? [disclosure("export", "Export", panel, exportOpen, on => { exportOpen = on; })] : null), page.total ? panel : null,
+    replace(matchesBox, h("div", { class: "bar" }, h("div", { class: "mhead" }, h("h2", { id: "mh" }, "Matches"), h("span", { class: "mono", id: "mw" }, `${short}, window ${page.frame + 1}`))),
       page.total ? h("div", { class: cols.length > 7 ? "scroll" : null }, h("table", { class: res.W <= 7 ? "rows short" : "rows" }, h("caption", { class: "sr" }, `Matches for ${short}`), h("thead", {}, h("tr", {}, cols.map(c => h("th", { scope: "col" }, c === "Resolution" ? [h("span", { class: "sr" }, "Resolution, "), "Å"] : c === "Structure" ? "DSSP" : c)))), body)) :
         h("p", { class: "pad" }, st.box ? "No matches in the selection." : `No matches for ${short}${changes(q, i.options.methods).length ? " with these filters" : ""}.`), page.total ? h("div", { class: "foot2" }, pager(page.offset, PAGE, page.total, turn)) : null);
   }

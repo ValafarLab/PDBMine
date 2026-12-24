@@ -38,7 +38,7 @@ function stripes(color) {
   return p;
 }
 
-export function landscape({ q, frames, structure, W }, most, sigma, onpick, onpreview) {
+export function landscape({ q, frames, structure, W }, most, sigma, onpick, onpreview, action) {
   const seq = q.seq, N = seq.length;
   const share = structure.map(({ ss }) => {
     const n = GROUPS.map(g => [...g[2]].reduce((t, c) => t + (ss[c] || 0), 0)), all = sum(n);
@@ -64,7 +64,7 @@ export function landscape({ q, frames, structure, W }, most, sigma, onpick, onpr
   const tools = h("div", { class: "lnav" }, overview, form);
   const swatch = (k, t) => h("span", {}, h("i", { class: "ss " + k }), t);
   const el = h("div", { class: most ? "land" : "land bare" },
-    h("div", { class: "lhead" }, h("h2", { id: "sh" }, "Backbone angles along the sequence"), read),
+    h("div", { class: "lhead" }, h("h2", { id: "sh" }, "Backbone angles along the sequence"), read, action),
     most ? h("div", { class: "key lkey mono" }, GROUPS.map(([k, t]) => swatch(k, t)), h("span", {}, "Density 0", h("i", { class: "lramp" }), "residue maximum"), h("span", {}, h("i", { class: "lbar" }), "Matches per window")) : null,
     most ? tools : null, h("div", { class: "lbody" }, gutter, view));
 

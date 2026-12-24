@@ -38,9 +38,28 @@ export const getJson = async (path, body, signal) => (await api(path, body, sign
 let infoPromise;
 export const info = () => (infoPromise ||= getJson("info").catch(e => { infoPromise = null; throw e; }));
 
-export async function download(response, fallback) {
+// Saves the answer as a file. onprogress(received, total) runs as it arrives; total is 0 when the server does not say. Returns the size.
+export async function download(response, fallback, onprogress) {
   const name = /filename="?([^";]+)/.exec(response.headers.get("content-disposition") || "")?.[1] || fallback;
-  save(await response.blob(), name);
+  const total = response.headers.has("content-encoding") ? 0 : Number(response.headers.get("content-length")) || 0;
+  const parts = [], reader = response.body.getReader();
+  let got = 0, chunks = [], held = 0;
+  onprogress?.(0, total);
+  try {
+    for (let r; !(r = await reader.read()).done;) {
+      chunks.push(r.value);
+      got += r.value.length;
+      held += r.value.length;
+      if (held > 16e6) { parts.push(new Blob(chunks)); chunks = []; held = 0; }     // the browser can keep a blob on disk
+      onprogress?.(got, total);
+    }
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new ApiError("The connection was lost during the download.", 0);
+  }
+  if (total && got !== total) throw new ApiError("The connection was lost during the download.", 0);
+  save(new Blob([...parts, ...chunks], { type: response.headers.get("content-type") || "" }), name);
+  return got;
 }
 export function save(blob, name) {
   const a = h("a", { href: URL.createObjectURL(blob), download: name });
@@ -53,6 +72,11 @@ export function save(blob, name) {
 export const say = text => { document.getElementById("status").textContent = text; };
 const EN = new Intl.NumberFormat("en-US");   // made once: a long sequence formats thousands of numbers
 export const num = n => EN.format(n);
+// A file size, or "part of whole" in the whole's unit
+export function bytes(n, total = 0) {
+  const all = total || n, [unit, by] = all < 1e6 ? ["KB", 1e3] : ["MB", 1e6], f = x => all >= 1e6 && all < 1e7 ? (x / by).toFixed(1) : num(Math.round(x / by));
+  return total ? `${f(n)} of ${f(total)} ${unit}` : `${f(n)} ${unit}`;
+}
 export const minus = s => String(s).replace("-", "−");
 export const deg = v => v == null ? "–" : minus(Math.round(v));
 export const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;

@@ -162,15 +162,15 @@ Each of the three starts with a 2px `--tx` rule, 12px above its heading; 32px se
 - 2px `--tx` rule above a section, 1px `--bd` between rows, 1px `--bi` around controls and the plot.
 - Popovers and sheets are separated by a 2px `--tx` border, except those opened from the start page. The sheet's backdrop is `rgba(17,17,17,.4)`; the popover's is transparent.
 - A section whose content is being replaced has a dashed 2px `--tx` top rule in place of the solid one. That is its busy mark; nothing else about it changes.
-- Motion: see Motion. There is none except the plot cross-fade.
+- Motion: see Motion. There is none except the plot cross-fade and the download bar.
 
 ## Motion
 
-One transition exists: the plot's drawing cross-fades from the old image to the new one in 150ms, linear, when the residue, window, angle pair, view or pinned/preview plot changes. It shows what changed. Smoothing, selection and hover redraw at once, without a fade.
+One transition exists, and one animation, the download bar (see Download). The transition: the plot's drawing cross-fades from the old image to the new one in 150ms, linear, when the residue, window, angle pair, view or pinned/preview plot changes. It shows what changed. Smoothing, selection and hover redraw at once, without a fade.
 
 - Build it with a second canvas holding the old image above the live one, with a class that sets `opacity` and `transition: opacity 150ms linear`; remove it on `transitionend`. No inline styles in HTML.
 - Under `prefers-reduced-motion: reduce`, do not create the second canvas; the new image replaces the old one at once. Add `@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }`.
-- Nothing else moves: no entrance effects, no spinners, no skeletons, no progress bars, no toasts, no smooth scrolling. Dialogs open at once.
+- Nothing else moves: no entrance effects, no spinners, no skeletons, no progress bars except the download bar (see Download), no toasts, no smooth scrolling. Dialogs open at once.
 
 ## Components
 
@@ -178,10 +178,10 @@ One transition exists: the plot's drawing cross-fades from the old image to the 
 
 | Type | Style | Use |
 |---|---|---|
-| Primary | `--ac` fill, white text, 12px 20px padding, 44px min height | Apply, Upload, Open {ID}, Search on the start page |
+| Primary | `--ac` fill, white text, 12px 20px padding, 44px min height | Apply, Upload, Open {ID}, Search on the start page, Download, CSV in its dialog |
 | Default | `--sf` fill, 1px `--bi`, 6px 10px padding, 34px tall | CSV, Parquet, PNG, Choose file, Filters, Copy as text, pager, Unpin |
 | Toggle | white, 1px `--bi`; pressed: `--ac` fill, white text, `aria-pressed` | window buttons, Density and Counts, Select area, Pin to compare |
-| Disclosure | as Toggle, filled when open, `aria-expanded` and `aria-controls`, no chevron | Plot options, DSSP codes, Export |
+| Disclosure | as Toggle, filled when open, `aria-expanded` and `aria-controls`, no chevron | Plot options, DSSP codes |
 | Step | 44 x 44, `--sf`, 1px `--bi` | Previous and Next residue |
 | Remove | 24 x 24 hit area after a filter value, glyph `×` (U+00D7), no fill | remove a changed filter phrase |
 
@@ -317,6 +317,8 @@ The same dialog, holding every filter except the window: 640px wide and centered
 
 Heading "Backbone angles along the sequence", with a reserved mono 13/20 readout at its right (below it on phones). Then one key line: Helix, Strand, Other; "Density 0", an 80 x 12 color bar, "residue maximum"; a `--bi` bar and "Matches per window".
 
+`Download` (Primary) stands at the right of the heading, the readout between them. Up to 900px wide the readout drops below; up to 700px the heading is 22/28 and wraps beside the button.
+
 Every residue is a column. Top to bottom:
 
 | Track | Height | Shows |
@@ -406,7 +408,7 @@ A rectangle on the plot narrows the matches table, the numbers in the residue re
   - "Enter a number from −180 to 180." or "The two ends must differ." stands under the fields, and the old selection stays. Escape puts back the values in use.
 - **Kept** when the residue, window, filters or window size change; **cleared** when the sequence changes or either angle select changes. It is not drawn on a pinned plot or a preview.
 - **Address:** `box=−90,−30,−70,−10` as lo and hi of x then of y, in degrees. Shared URLs restore it.
-- **In the details:** Matches reads "312 of 1,231"; chains, entries, the structure shares and the DSSP table describe the 312. The matches heading and pager count the 312. An empty selection: "No matches in the selection." with `Clear selection`. The exports' scope select reads "Windows covering Gly 10, in selection" and "Window 7, in selection". No count change arrow is shown while a selection is active.
+- **In the details:** Matches reads "312 of 1,231"; chains, entries, the structure shares and the DSSP table describe the 312. The matches heading and pager count the 312. An empty selection: "No matches in the selection." with `Clear selection`. Download's options read "Windows covering Gly 10, in selection" and "Window 7, KTLTG, in selection". No count change arrow is shown while a selection is active.
 
 #### Pinning and comparing
 
@@ -443,7 +445,6 @@ Columns: Entry (with its chain, "10RT A"), Organism, Å (resolution), Position, 
 - 10 per page. Pager, under the table: `Previous`, "11–20 of 313", `Next`. The API cannot sort, so headers are plain text without arrows.
 - Heading: "Matches", then "TLTG, window 7" in mono beside it. For fragments over 24 residues show the first 12, an ellipsis and the last 6; the full fragment is in the landscape above.
 - A Model column appears when a match is not from model 1, a Conformation column when all conformations are searched. With either, the table may scroll sideways in its own box.
-- `Export` opens a select, "Whole sequence, 47 windows" (first, as in PDBMine 1) or "Window 7", then `CSV`, `Parquet` and `v1 format` (the tar of PDBMine 1). All three follow the filters and the selection.
 
 **Row marking.**
 
@@ -452,9 +453,19 @@ Columns: Entry (with its chain, "10RT A"), Organism, Å (resolution), Position, 
 - **Touch and phone:** tapping a row (not its link) marks it: `--sel` background, a 2px `--ac` left edge, and the plot marker. Tapping it again, another row, or pressing Escape, unmarks. A marked row on a phone, tablet or pinned layout, where the plot is not in view, gains a `Show on plot` button (44px) that scrolls the plot into view at once, without smooth scrolling.
 - Marking never moves focus, scrolls the page, or changes the URL.
 
+### Download
+
+A dialog like the filter editors, titled "Download", under its button with their right edges in line; a sheet on phones. "Include": "Whole sequence, 47 windows" (first, as in PDBMine 1) or "Window 7, KTLTG", the fragment in mono and shortened as in the matches heading. "Format", three equal buttons: `CSV` (Primary), `Parquet` and `v1 format` (the tar of PDBMine 1); a click starts the download. All follow the filters and the selection.
+
+- With one window "Include" is left out, unless an area is selected. A window without matches cannot be chosen. The last choice is kept.
+- Every download shows its progress under Format, in space kept for it: a line of text and an 8px square `--ac` bar, with `Cancel`. While the server prepares the file no percentage exists: a segment crosses the bar (hidden under reduced motion) and the text counts seconds. During the transfer the bar and the text show the bytes received, never an estimate. It ends as "CSV downloaded, 371 MB", and the dialog stays until closed.
+- When the server is busy with other downloads, the page asks again for a minute before it shows the server's message. The text is then "Waiting for the server, 4 s", the button "Waiting".
+- Closing the dialog, a new search or another page of the site does not stop it; only `Cancel` does. The button stays while it runs, also when a new search has no matches. When it ends, "Include" follows the results on screen again. The page's button shows "Preparing", then the percentage, then "Done", at a fixed width, and reopens the dialog.
+- Hidden when no window has matches.
+
 ## States
 
-Every status is text in place, with no spinner, shimmer or progress bar. Set `aria-busy` on the region that is loading and announce through the one `role="status"` element. Errors use `role="alert"`.
+Every status is text in place, with no spinner, shimmer or progress bar. The one exception is a file download. Set `aria-busy` on the region that is loading and announce through the one `role="status"` element. Errors use `role="alert"`.
 
 **Old results stay.** On any update, the previous results stay visible and readable, `aria-busy="true"`, with the dashed rule on each region that is being replaced and "Updating" in the status line. Do not dim or cover them. When the answer arrives, replace in place; the plot cross-fades. Replace the whole page content only for the first load, or for a new sequence of a different length. Nothing under a busy region changes size; it is reserved or replaced with equal size.
 
@@ -462,7 +473,7 @@ Every status is text in place, with no spinner, shimmer or progress bar. Set `ar
 |---|---|
 | Start | The start page: heading, empty box, window size 5, the filter tray. Drawing it needs no request. |
 | Waiting, Updating | As above. A filter, window or sequence change; "Waiting" while the debounce runs, "Updating" while the request runs. |
-| Loading a residue, a window, a page, a preview or an export | The same: old content stays, the section's rule is dashed, "Updating" in the status line. A pager shows "Loading" after 300ms, in place. |
+| Loading a residue, a window, a page or a preview | The same: old content stays, the section's rule is dashed, "Updating" in the status line. A pager shows "Loading" after 300ms, in place. |
 | No matches in this window | The matches section says "No matches for TLTG with these filters.", or "No matches for TLTG." when none is set. Counts read 0, the plot is an empty frame, the structure rows and the DSSP table are left out. The other windows stay selectable. |
 | No matches at all | The letters, then "No matches in any window." The tracks and the three regions are left out. |
 | No angles | The empty frame, with "No values for these angles" in the readout line. |
@@ -472,7 +483,7 @@ Every status is text in place, with no spinner, shimmer or progress bar. Set `ar
 | Too many fragments | "This would read 41,200,000 fragments; use a longer window." in the window size's box. Old results stay, marked stale (below). |
 | PDB ID not found | The server's message under the box. Old results stay. |
 | File problems | The messages above, on the line under the bar. The sequence in the field is still good and is not marked. Old results stay. |
-| Export too large | The server's message beside the export buttons. |
+| Export too large | The server's message in the Download dialog, under the formats; above the landscape if the dialog was closed. |
 | Request failed: busy (503), server error (500), no connection | In the status line, the message and `Try again`. See below. |
 | Uploaded sequences expired, or release changed | In the status line, the server's message and `Upload again`, which opens that editor. |
 | Results cannot load | The same message and `Try again` in place of the results; the query bar stays. |
@@ -559,7 +570,7 @@ For interaction and accessibility detail use the `ui-ux-pro-max` skill. This fil
 
 - No subtitles, intro lines, taglines, helper captions, how-to text or "how to read this" notes. Headings, content and control labels only.
 - No annotations, tags or callouts on charts: axis ticks, axis names, counts, legends, the color bar and the marks above only.
-- No animation, spinners, skeletons or toasts. The one transition is the 150ms plot cross-fade, and not under reduced motion. No entrance effects.
+- No animation, spinners, skeletons or toasts, beyond the 150ms plot cross-fade and the download bar; neither moves under reduced motion. No entrance effects.
 - No cards, shadows, rounded corners, glass effects or gradient backgrounds, purple-to-blue heroes included. The start page's rounded box, tray, pills and dialogs are the only exception.
 - No centered hero with two buttons, three-column feature grid, logo strip, testimonials or pricing table.
 - No emoji or decorative icons. The arrows on Previous and Next, `−` and `+` on the window size, and the `×` that removes a filter phrase are the only symbols used as buttons, together with the start page's paperclip and its `×` on a filter in use. The start page's filter icons stand beside words, never alone.

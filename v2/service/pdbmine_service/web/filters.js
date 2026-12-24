@@ -119,6 +119,22 @@ function targetPicker(d, i) {
 
 const wide = () => matchMedia("(min-width: 701px)").matches;
 
+// A small dialog under its button, their right edges in line; on phones a sheet
+export function popover(title, body, anchor) {
+  const id = "d" + ++uid;
+  const dialog = h("dialog", { class: "one", "aria-labelledby": id, onclose: () => { dialog.remove(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); },
+    onclick: e => { if (e.target === dialog && e.detail < 2) dialog.close(); } },
+    h("div", { class: "sheet" }, h("div", { class: "head" }, h("h2", { id }, title), h("button", { type: "button", class: "btn", onclick: () => dialog.close() }, "Close")), body));
+  document.body.append(dialog);
+  dialog.showModal();
+  if (wide()) {
+    const a = anchor.getBoundingClientRect(), r = dialog.getBoundingClientRect();
+    dialog.style.left = Math.max(12, Math.min(a.right - r.width, innerWidth - r.width - 12)) + "px";
+    dialog.style.top = Math.max(12, Math.min(a.bottom + 8, innerHeight - r.height - 12)) + "px";
+  }
+  return dialog;
+}
+
 // Opens one editor, or all of them; calls done(newQuery) on Apply
 export async function openEditor(keys, q, done, anchor) {
   let i;
@@ -157,7 +173,7 @@ export async function openEditor(keys, q, done, anchor) {
     const back = anchor?.isConnected ? anchor : document.querySelector(`[data-key="${CSS.escape(anchor?.dataset.key || "all")}"]`) || document.querySelector('[data-key="all"]');
     back?.focus({ preventScroll: true });
   },
-    onclick: e => { if (e.target === dialog) close(); } }, form);
+    onclick: e => { if (e.target === dialog && e.detail < 2) close(); } }, form);
   document.body.append(dialog);
   dialog.showModal();
   if (!all && anchor && wide()) {
