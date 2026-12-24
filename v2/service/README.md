@@ -33,6 +33,7 @@ request, with no restart. `/data/releases` is only needed for coordinates.
 | `PDBMINE_MAX_V1_FILES` | 1,000,000 | matches in one `v1` export, where each is a file |
 | `PDBMINE_MAX_EXPORTS`, `PDBMINE_MAX_DISK` | 2, 4 GB | exports written at once (one for each address), and disk held by those not yet downloaded; an address with half of it cannot start another |
 | `PDBMINE_MAX_DOWNLOAD`, `PDBMINE_MAX_STALL` | 1800, 60 | seconds one download may take, and that a visitor may take to send a request or accept 64 KB |
+| `PDBMINE_MAX_ANSWER` | 300 | seconds a visitor may take to receive any other answer |
 | `PDBMINE_MAX_STORED` | 1 GB | target lists kept; the oldest are removed first |
 | `PDBMINE_RESULTS_DAYS` | 7 | how long target lists are kept |
 

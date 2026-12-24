@@ -148,6 +148,9 @@ def test_targets(c):
     assert c.post("/v2/api/search", json=q).json()["frames"][0]["matches"] > 0
     q["filters"] = {"exclude_targets": r["id"]}
     assert c.post("/v2/api/search", json=q).json()["frames"][0]["matches"] == 0
+    again = [c.post("/v2/api/targets", json={"fasta": f">T1 streptavidin\n{seq}\n"}, headers={"x-forwarded-for": x}).json()["id"]
+             for x in ("1.1.1.1", "1.1.1.1", "2.2.2.2")]
+    assert again[0] == again[1] and len({r["id"], *again}) == 3       # nobody can tell what someone else uploaded
     for bad in ({"fasta": ""}, {"fasta": ">a\nAC-D"}, {"fasta": "ACD", "identity": 5}):
         assert c.post("/v2/api/targets", json=bad).status_code == 400
 
@@ -405,6 +408,58 @@ def test_a_slow_visitor_gets_the_end_of_a_file(tmp_path):
     asyncio.run(run())
 
 
+def test_a_long_list_of_wrong_values_is_one_error(setup, monkeypatch):
+    """Collecting an error for each would hold up everyone, before any other limit applies."""
+    from fastapi.exceptions import RequestValidationError
+    seen, errors = [], RequestValidationError.errors
+    monkeypatch.setattr(RequestValidationError, "errors", lambda e: seen.append(len(errors(e))) or errors(e))
+    c, bad, q = setup[0], [1] * 20_000, {"sequence": RUBREDOXIN}
+    many = {f"k{i}": 1 for i in range(5000)}
+    lists = [k for k, v in setup[0].get("/openapi.json").json()["components"]["schemas"]["FilterModel"]["properties"].items() if v.get("type") == "array"]
+    assert len(lists) >= 5
+    bodies = [("search", {**q, "filters": {k: bad}}) for k in lists]
+    bodies += [("search", {**q, **many}), ("search", {**q, "filters": many}), ("search", bad), ("search", {**q, "filters": bad}),
+               ("structure", {**q, "angles": bad}), ("targets", many),
+               ("matches", {**q, "region": {"residue": 0, "x_range": bad, "y_range": bad}}),
+               ("matches", {**q, "region": many}), ("search", {**q, "filters": {"methods": ["X"] * 101}})]
+    for path, body in bodies:
+        r = c.post("/v2/api/" + path, json=body)
+        assert r.status_code == 400 and r.json()["error"] and len(r.text) < 300, (path, r.text)
+    assert len(seen) == len(bodies) and max(seen) <= 5
+
+
+@pytest.mark.parametrize("path, whole", [("/v2/api/search", False), ("/PDBMine/v2/api/export", True)])
+def test_a_trickling_reader_is_disconnected(path, whole):
+    """Taking each piece just in time would hold a connection for hours. An export has its own, longer limit."""
+    import asyncio
+
+    from fastapi import Response
+
+    from pdbmine_service.app import ClientLimit
+    got = []
+
+    class Connection:
+        def __init__(self):
+            self.transport, self.aborted = self, False
+
+        def abort(self):
+            self.aborted = True
+
+        def get_write_buffer_size(self):
+            return 0
+
+        async def send(self, msg):
+            got.append(msg)
+            await asyncio.sleep(0.03)
+
+    async def run():
+        c = Connection()
+        limit = ClientLimit(Response(b"x" * 65536 * 20), 2, stall=10, total=0.2)
+        await limit({"type": "http", "path": path, "headers": [], "client": ("1.1.1.1", 1)}, None, c.send)
+        assert (len(got) == 21) == whole and c.aborted != whole and not limit.active
+    asyncio.run(run())
+
+
 def test_website_under_a_prefix(setup):
     """What the README tells the proxy to do: it keeps the prefix."""
     cfg = replace(setup[1].cfg, root_path="/PDBMine", results=str(setup[2] / "results_prefix"))
@@ -603,6 +658,7 @@ def test_pages_and_headers(c):
     assert "cdn." not in c.get("/docs").text
     assert c.get("/web/../app.py").status_code == 404 and c.get("/web/%2e%2e/app.py").status_code == 404
     assert c.get("/v2/api/info").headers["x-content-type-options"] == "nosniff"
+    assert c.get("/v2/api/info").headers["cache-control"] == "no-store" and r.headers["cache-control"] == "no-cache"
 
 
 def test_region(c):

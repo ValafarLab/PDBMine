@@ -71,6 +71,7 @@ class Targets:
         self._one = threading.Lock()        # one similarity search at a time,
         self._queue = threading.BoundedSemaphore(4)     # and three waiting
         self._rest = {}         # when an address may start another, after one longer than others wait
+        self._secret = os.urandom(32)
 
     def available(self):
         return shutil.which(self.cfg.mmseqs) is not None
@@ -114,8 +115,9 @@ class Targets:
         coverage = round(coverage, 2)
         seqs = parse_fasta(fasta)
         s = self.state.get()
-        digest = hashlib.sha256(json.dumps([2, s.ix.release, identity, coverage, seqs]).encode()).hexdigest()
-        uid = str(uuid.uuid5(uuid.NAMESPACE_URL, digest))
+        # The same upload by the same visitor is found again. The secret keeps anyone else from working out its id
+        made_of = json.dumps([CLIENT.get(), s.ix.release, identity, coverage, seqs]).encode()
+        uid = str(uuid.UUID(bytes=hashlib.blake2b(made_of, key=self._secret, digest_size=16).digest(), version=4))
         path = self.state.result_path(uid, "targets")
         if not os.path.exists(path):
             busy = "other similarity searches are running; try again in a moment"

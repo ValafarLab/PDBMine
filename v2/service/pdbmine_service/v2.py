@@ -5,6 +5,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from functools import wraps
+from typing import Annotated
 
 import numpy as np
 import pyarrow as pa
@@ -12,7 +13,8 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, FailFast, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
 from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
@@ -23,25 +25,33 @@ from .v1_format import frame_matches, write_tar
 NUMERIC = (*ANGLES, "acc", "bfactor", "occupancy")
 DECIMALS = {**{k: 2 for k in ANGLES}, "acc": 1, "bfactor": 2, "occupancy": 4}
 MAX_IDS = 20_000
+Texts = Annotated[list[str], FailFast()]       # one error, not one for each wrong item: collecting those holds up everyone
 
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
+    @model_validator(mode="before")
+    @classmethod
+    def few_fields(cls, data):
+        if isinstance(data, dict) and len(data) > 100:      # each unknown one would be an error of its own
+            raise PydanticCustomError("too_many_fields", "too many fields")
+        return data
+
 
 class FilterModel(Strict):
     before: str | None = Field(None, description="Keep entries strictly before this date (YYYY-MM-DD)")
     date_field: str = Field("release", description="release or deposition")
-    methods: list[str] = []
+    methods: Texts = Field([], max_length=100)
     max_resolution: float | None = None
     max_r_free: float | None = None
-    include_ids: list[str] = Field([], max_length=MAX_IDS)
-    exclude_ids: list[str] = Field([], max_length=MAX_IDS)
+    include_ids: Texts = Field([], max_length=MAX_IDS)
+    exclude_ids: Texts = Field([], max_length=MAX_IDS)
     exclude_identity: int | None = Field(None, description="Also drop chains sharing a sequence cluster at this "
                                                            "percent identity with anything excluded")
     exclude_targets: str | None = Field(None, description="id returned by /targets")
-    taxonomy_ids: list[str] = Field([], max_length=1000)
-    uniprot: list[str] = Field([], max_length=1000)
+    taxonomy_ids: Texts = Field([], max_length=1000)
+    uniprot: Texts = Field([], max_length=1000)
     nonredundant: int | None = Field(None, description="Keep one chain per sequence cluster at this identity")
     models: str = Field("all", description="all or first")
     conformers: str = Field("first", description="first, major or all")
@@ -88,7 +98,7 @@ class DensityQuery(Query):
 
 
 class StructureQuery(Query):
-    angles: list[str] = Field([], max_length=2, description="Two angles, such as phi and psi: also count each of them "
+    angles: Texts = Field([], max_length=2, description="Two angles, such as phi and psi: also count each of them "
                                                             "at every residue, over the matches that have both")
     bins: int = 72
 

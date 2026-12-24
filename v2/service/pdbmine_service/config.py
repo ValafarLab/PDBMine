@@ -30,6 +30,7 @@ class Config:
     max_disk: int = _int("PDBMINE_MAX_DISK", 4_000_000_000)                # bytes of exports waiting to be downloaded
     max_stored: int = _int("PDBMINE_MAX_STORED", 1_000_000_000)            # bytes of target lists; the oldest go first
     max_download: int = _int("PDBMINE_MAX_DOWNLOAD", 1800)                 # seconds one download may take
+    max_answer: int = _int("PDBMINE_MAX_ANSWER", 300)                      # seconds a visitor may take over any other answer
     max_stall: int = _int("PDBMINE_MAX_STALL", 60)                         # seconds to send a request, or take 64 KB
     max_body: int = _int("PDBMINE_MAX_BODY", 1_000_000)                    # bytes
     mmseqs: str = os.environ.get("PDBMINE_MMSEQS", "mmseqs")

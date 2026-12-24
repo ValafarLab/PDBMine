@@ -40,8 +40,8 @@ class Headers:
                                 "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'")
                 if "/fonts/" in path:
                     extra["cache-control"] = "public, max-age=2592000"
-                elif "/api/" not in path:
-                    extra["cache-control"] = "no-cache"      # check for a new version each time
+                else:       # answers may hold someone's sequence; for the site itself, check for a new version each time
+                    extra["cache-control"] = "no-store" if "/api/" in path else "no-cache"
                 msg["headers"] = [*msg["headers"], *((k.encode(), v.encode()) for k, v in extra.items())]
             await send(msg)
         await self.app(scope, receive, with_headers if scope["type"] == "http" else send)
@@ -61,12 +61,12 @@ def _network(address):
 
 class ClientLimit:
     """Refuse an address that already has many requests in progress. An answer counts until it is sent, and a visitor
-    who stops taking it is disconnected. This has to be outermost: only uvicorn's own `send` leads to the connection.
+    who stops taking it, or takes `total` seconds over anything but an export, is disconnected. This has to be outermost: only uvicorn's own `send` leads to the connection.
     The files of a page wait for their turn: people behind one address open the site together, and a page that misses
     one file stays blank. Nobody waits once `room` requests are in progress or waiting: a wait takes a connection too."""
 
-    def __init__(self, app, limit, stall=60, patience=5, room=float("inf")):
-        self.app, self.limit, self.stall, self.patience, self.room = app, limit, stall, patience, room
+    def __init__(self, app, limit, stall=60, patience=5, room=float("inf"), total=300):
+        self.app, self.limit, self.stall, self.patience, self.room, self.total = app, limit, stall, patience, room, total
         self.active, self.waiting = {}, {}
 
     async def _turn(self, who):
@@ -90,6 +90,8 @@ class ClientLimit:
         who = _network(via[-1].rsplit(b",", 1)[-1].strip().decode("latin-1") if via else (scope.get("client") or ("",))[0])
 
         transport = getattr(getattr(send, "__self__", None), "transport", None)
+        clock = asyncio.get_running_loop().time
+        end = float("inf")          # set when the answer starts; an export has its own limit
 
         async def in_pieces(msg):
             # The server waits for the visitor only between pieces; one large piece would be sent after we stop counting
@@ -97,11 +99,13 @@ class ClientLimit:
             pieces = [msg] if len(body) <= PIECE else [
                 {**msg, "body": body[i:i + PIECE], "more_body": msg.get("more_body", False) or i + PIECE < len(body)}
                 for i in range(0, len(body), PIECE)]
-            nonlocal unfinished
+            nonlocal unfinished, end
             unfinished = True
+            if msg["type"] == "http.response.start" and not scope["path"].endswith("/api/export"):
+                end = clock() + self.total
             for p in pieces:
                 try:
-                    async with asyncio.timeout(self.stall):
+                    async with asyncio.timeout(max(0, min(self.stall, end - clock()))):
                         await send(p)
                 except TimeoutError:
                     raise ConnectionResetError("the visitor stopped reading") from None
@@ -120,7 +124,7 @@ class ClientLimit:
             # soon as it has handed over everything
             waited = 0
             while not unfinished and transport and transport.get_write_buffer_size():
-                if waited >= self.stall:
+                if waited >= self.stall or clock() > end:
                     unfinished = True
                     raise ConnectionResetError("the visitor stopped reading")
                 await asyncio.sleep(0.05)
@@ -220,4 +224,5 @@ def create_app(cfg=None):
 def web(cfg=None):
     """What uvicorn runs. Added as a middleware, the limit would be inside one of Starlette's."""
     cfg = cfg or Config()
-    return ClientLimit(create_app(cfg), cfg.max_per_client, cfg.max_stall, room=cfg.max_connections * 4 // 5)
+    return ClientLimit(create_app(cfg), cfg.max_per_client, cfg.max_stall, room=cfg.max_connections * 4 // 5,
+                       total=cfg.max_answer)
