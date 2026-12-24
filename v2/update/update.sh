@@ -26,10 +26,12 @@ image=$($DOCKER inspect -f '{{.Config.Image}}' "$CONTAINER")   # the index must 
 say "serving $(served), using $image"
 
 # Indexes older than the one in use make room for the new one
-for d in index/2*/ releases/.*.partial index/.*.partial; do
-    [ -d "$d" ] && [ "$(basename "$d")" != "$(name index)" ] && rm -rf "$d"
+now=$(name index)
+[ -n "$now" ] && [ -d "index/$now" ] || fail "index/current leads nowhere"
+for d in index/2* releases/.*.partial index/.*.partial; do      # no trailing slash: it would follow a link
+    [ -d "$d" ] && [ ! -L "$d" ] && [ "$(basename "$d")" != "$now" ] && rm -rf "$d"
 done
-need=$(( $(du -sk "releases/$(name releases)" "index/$(name index)" | awk '{s+=$1} END {print s}') * 11 / 10 + 5000000 ))
+need=$(( $(du -sk "releases/$(name releases)" "index/$now" | awk '{s+=$1} END {print s}') * 11 / 10 + 5000000 ))
 free=$(df -Pk . | awk 'NR==2 {print $4}')
 [ "$free" -gt "$need" ] || fail "$((free / 1000000)) GB free, $((need / 1000000)) GB needed"
 [ "$(df -Pk "$PDBMINE_CACHE" | awk 'NR==2 {print $4}')" -gt 10000000 ] || fail "less than 10 GB free for the cache"
@@ -41,10 +43,10 @@ $DOCKER run --rm --name pdbmine_update $LIMITS -e TMPDIR=/cache/work/tmp \
     --workers 2 --max-memory 5 --dssp-timeout 21600
 
 new=$(name releases)
-if [ "$new" != "$(name index)" ]; then
+if [ "$new" != "$now" ]; then
     say "building the index of $new"
     # shellcheck disable=SC2086
-    $DOCKER run --rm --name pdbmine_update $LIMITS -v "$PDBMINE_HOME/releases:/releases:ro" -v "$PDBMINE_HOME/index:/index" \
+    $DOCKER run --rm --name pdbmine_update $LIMITS --network none -v "$PDBMINE_HOME/releases:/releases:ro" -v "$PDBMINE_HOME/index:/index" \
         "$image" index --release /releases/current --out /index --keep 1
 fi
 for _ in $(seq 60); do      # the service looks for a new index once a minute, when it gets a request
@@ -52,8 +54,8 @@ for _ in $(seq 60); do      # the service looks for a new index once a minute, w
     sleep 5
 done
 [ "$(served)" = "$new" ] || fail "the service still uses $(served)"
-for d in releases/2*/; do
-    [ "$(basename "$d")" = "$new" ] || rm -rf "$d"
+for d in releases/2*; do
+    [ -L "$d" ] || [ "$(basename "$d")" = "$new" ] || rm -rf "$d"
 done
 rm -rf "$WORK"
 say "done: serving $new"

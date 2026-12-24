@@ -53,7 +53,7 @@ class FilterModel(Strict):
 class Query(Strict):
     sequence: str
     code_length: int = 1
-    window: int = 7
+    window: int = 5
     filters: FilterModel = FilterModel()
 
 

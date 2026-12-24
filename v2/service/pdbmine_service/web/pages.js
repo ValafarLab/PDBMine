@@ -32,7 +32,7 @@ const REGION = () => ["region", "object", ["Only matches in a rectangle of the p
 const ENDPOINTS = [
   { id: "search", name: "Search", post: "search", purpose: "Matches, chains and entries per window", example: { ...BODY, filters: { max_resolution: 2.5, nonredundant: 90 } },
     fields: i => [["sequence", "text, required", `Up to ${plural(i.limits.sequence, "residue")}`], ["code_length", "1 or 3; default 1", "One-letter or three-letter codes"],
-      ["window", `1 to ${i.limits.window}; default 7`, "Residues per window"], ["filters", "object", ["See ", to("filters", "Filters")]]],
+      ["window", `1 to ${i.limits.window}; default 5`, "Residues per window"], ["filters", "object", ["See ", to("filters", "Filters")]]],
     more: [["Answer", [["frames", "list", "Per window: its number, its sequence, and how many matches, chains and entries it has"]]]] },
   { id: "matches", name: "Matches", post: "matches", purpose: "The matches of one window, with every value per residue", example: { ...BODY, frame: 6, limit: 2 },
     fields: () => [["frame", "number; default 0", "The window, counted from 0"], ["offset", "number; default 0", "Matches to skip"], ["limit", "1 to 1,000; default 50", "Matches to return"],

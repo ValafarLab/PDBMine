@@ -273,6 +273,9 @@ def test_one_address_cannot_take_every_connection():
         jobs = [call(b"9.9.9.9"), call(b"9.9.9.9"), call(b"9.9.9.9", "/")]
         await asyncio.wait_for(jobs[2], 2)          # not forever
         assert codes[6:] == [429]
+        limit.patience, limit.room = 5, 2           # the site is nearly full: nobody waits
+        await asyncio.wait_for(call(b"9.9.9.9", "/"), 1)
+        assert codes[7:] == [429]
         hold.set()
         await asyncio.gather(*jobs)
         assert not limit.active and not limit.waiting
@@ -505,6 +508,10 @@ def test_unfinished_files_are_removed_at_start(setup):
     left = os.listdir(d)
     assert "keep.targets" in left and not {"targets_abc", "export_abc.csv", "x.targets.tmp"} & set(left)
     os.remove(os.path.join(d, "keep.targets"))
+
+
+def test_default_window(c):
+    assert c.post("/v2/api/search", json={"sequence": RUBREDOXIN}).json()["window"] == 5
 
 
 def test_long_window_in_v1_layout(c, release):

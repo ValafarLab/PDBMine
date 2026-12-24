@@ -1,7 +1,7 @@
 ---
 version: 2
 name: PDBMine
-description: "Browser interface for PDBMine v2: search a protein sequence and read the backbone angles its fragments take across the PDB. The site opens on one field for a sequence or PDB ID. Results open on the whole protein: every residue is a column showing how often each φ and ψ occurs. Below it, one residue in detail. A slim band of University of South Carolina garnet holds the query; everything below is white paper with black rules. No boxes, no shadows, square corners."
+description: "Browser interface for PDBMine v2: search a protein sequence and read the backbone angles its fragments take across the PDB. The site opens on one field for a sequence or PDB ID. Results open on the whole protein: every residue is a column showing how often each φ and ψ occurs. Below it, one residue in detail. A slim band of University of South Carolina garnet holds the query; everything below is white paper with black rules. No boxes, no shadows, square corners, except on the start page, which is one rounded search box."
 
 colors:
   bg: "#FFFFFF"
@@ -34,7 +34,7 @@ typography:
   sequence: { fontFamily: Source Code Pro, fontSize: 20px, lineHeight: 28px, fontWeight: 400 }
   tick: { fontFamily: Source Code Pro, fontSize: 13px, lineHeight: 16px, fontWeight: 400 }
 
-rounded: { all: 0px }
+rounded: { all: 0px, start-box: 28px, start-pill: 22px, start-tray: 24px, start-dialog: 20px, start-field: 12px }
 spacing: { "1": 4px, "2": 8px, "3": 12px, "4": 16px, "5": 20px, "6": 24px, "7": 28px, "10": 40px, "12": 48px, "16": 64px }
 breakpoints: { phone: "max-width 700px", stacked: "max-width 1159px" }
 ---
@@ -45,12 +45,12 @@ breakpoints: { phone: "max-width 700px", stacked: "max-width 1159px" }
 
 A researcher arrives with a protein and asks what the PDB says about its backbone. The page answers that first, for every residue at once, and then for one residue in detail.
 
-1. **The query** is one line in the garnet header: sequence, window size, filters. The start page has one field and a Search button. On the results there is no button: the page updates as the query changes.
+1. **The query** is one line in the garnet header: sequence, window size, filters. The start page has one box: the sequence, the window size and a Search button, with the filters under it. On the results there is no button: the page updates as the query changes.
 2. **The landscape** is the picture of the whole sequence: structure, φ, ψ and match counts, one column per residue. Flat bands are helices; two bands in a column mean the PDB is undecided.
 3. **One residue**, chosen in the landscape, fills three columns: the residue and its numbers, its Ramachandran plot, its matches.
 
-- Hierarchy comes from size, type and 2px black rules above sections. There are no cards, panels or shadows.
-- Below the header, garnet means "selected", "you can act on this" or, in the landscape and plots, "dense". It is never decoration; the one exception is the welcome heading.
+- Hierarchy comes from size, type and 2px black rules above sections. There are no cards, panels or shadows; the start page's box, tray and dialogs are the one exception.
+- Below the header, garnet means "selected", "you can act on this" or, in the landscape and plots, "dense". It is never decoration.
 - Serif for headings, sans for controls and tables, mono for every sequence and number.
 - Anything used less often sits behind a disclosure button, closed at first. Defaults are never written out: only what a visitor has changed appears.
 
@@ -69,7 +69,7 @@ The palette is the University of South Carolina's (sc.edu, Communications toolbo
   --bi: #767676;      /* control borders, plot frame, count bars */
   --ac: #73000A;      /* garnet: the header, links, selection, focus */
   --on-ac: #FFFFFF;
-  --sel: #FFF2E3;     /* sandstorm: selected window, marked row, start page welcome band */
+  --sel: #FFF2E3;     /* sandstorm: selected window, marked row */
   --err: #B3261E;
   --he: #466A9F;      /* atlantic, helix: H G I */
   --st: #65780B;      /* horseshoe, strand: E B */
@@ -111,14 +111,13 @@ body { font: 16px/25px var(--sans); }
 | Use | Font | Size/line | Weight |
 |---|---|---|---|
 | Residue name ("Gly 10") | serif | 34/40 | 500 |
-| Page title (Protein, API, About) | serif | 34/40 | 500 |
-| Welcome heading | serif | 48/56, phone 34/40 | 500 |
-| Welcome line | serif | 24/30, phone 20/28 | 400 |
+| Page title (start, Protein, API, About) | serif | 34/40; start page on phones 28/34 | 500 |
 | Wordmark | serif | 30/36 | 500 |
 | Section heading | serif | 24/30 | 500 |
 | Plot title ("Ramachandran plot") | serif | 24/30 | 500 |
 | Filters in use | serif | 23/38, phone 21/38, values 600 | 400 |
 | Body, inputs | sans | 16/25 | 400 |
+| Start field | mono | 18/28, phone 16/24 | 400 |
 | Buttons, field labels | sans | 14/20 | 600 |
 | Tables | sans, numbers mono | 14/20, headers 600 | 400 |
 | Counts | mono | 20/28 | 600 |
@@ -159,9 +158,9 @@ Each of the three starts with a 2px `--tx` rule, 12px above its heading; 32px se
 
 ## Shapes and depth
 
-- Radius 0 everywhere. No shadows, gradients or blurs. The color bar is the only gradient.
+- Radius 0 and no shadows everywhere but the start page (see Start page). No gradients or blurs. The color bar is the only gradient.
 - 2px `--tx` rule above a section, 1px `--bd` between rows, 1px `--bi` around controls and the plot.
-- Popovers and sheets are separated by a 2px `--tx` border. The sheet's backdrop is `rgba(17,17,17,.4)`; the popover's is transparent.
+- Popovers and sheets are separated by a 2px `--tx` border, except those opened from the start page. The sheet's backdrop is `rgba(17,17,17,.4)`; the popover's is transparent.
 - A section whose content is being replaced has a dashed 2px `--tx` top rule in place of the solid one. That is its busy mark; nothing else about it changes.
 - Motion: see Motion. There is none except the plot cross-fade.
 
@@ -201,22 +200,27 @@ Never remove it. On an accent-filled control the 2px white gap keeps the ring vi
 
 ### Fields
 
-White, 1px `--bi`, 9px 12px padding, 16px text, label above in 14/20 600. Invalid: 2px `--err` border, `aria-invalid="true"`, and the message directly below in `--err` at 14/20, linked by `aria-describedby`. Placeholders are not labels.
+White, 1px `--bi`, 9px 12px padding, 16px text, label above in 14/20 600. Invalid: 2px `--err` border, `aria-invalid="true"`, and the message directly below in `--err` at 14/20, linked by `aria-describedby`. Placeholders are not labels; the start page's one field repeats its hidden label as a placeholder.
 
 ### Start page
 
-One column, 760px at most, centred, its text left-aligned, below a full-width `--sel` welcome band; 32px between them, 24px on phones.
+White, one centred column, 720px at most, anchored from the top a little above the middle, so nothing moves when the field grows: `clamp(24px, 40vh - 180px, 240px)` above it, up to 520px wide `clamp(16px, 30vh - 130px, 160px)`. No band, artwork, examples or other text. It should feel like the start of a chat: one box, and everything else quiet.
 
-1. In the band, `h1` **Welcome to PDBMine** in `--ac`, then after 8px **Explore backbone angles across the PDB.** Sizes as in Typography; padding 48px, on phones 28px above and 24px below.
-2. The label "Sequence or PDB ID" and the field: mono 20/28, 3 rows (phones 16/24, 4 rows), growing to 8, then scrolling; 2px `--tx` border, 12px padding, no placeholder.
-3. After 12px `Search` (Primary) and `Choose file`, 44px high. On phones `Search` fills the row.
-4. After 48px a 2px `--tx` rule and "Examples": `Ubiquitin` (results, window 5, residue 10) and `1IRO` (its protein page).
+1. `h1` **Welcome to PDBMine**, centred, `--tx`; 24px below it, phones 20px.
+2. **The box:** white, 1px `--bi`, radius 28, 10px padding, no shadow. In it a borderless mono field (18/28, phones 16/24, 2 to 8 rows, then scrolling), placeholder "Sequence or PDB ID" with the same hidden label.
+3. **Under the field,** in the box: at the left a round 44px button with a paperclip, named "Choose file". At the right, beside `Search`, the window size as quiet text: "Window size" in `--mu` regular, `−`, the number in 600 (it can be typed; it shows a `--sf` field on hover and focus), `+`; default 5, from 1 to 100. No fill or border around it. `Search` is a garnet pill.
+4. **The tray:** `--sf`, radius 24, tucked under the box and 18px narrower at each side. `Date`, `Resolution`, `Method`, and at the right `All filters`: a small line icon (18px, `--mu`) and 14px regular text, no border.
+5. **A filter in use** shows in its own button, which becomes a white pill with a `×`: "Before 2020-01-01" or "Deposited before 2020-01-01", "Up to 2.5 Å", "X-ray" or "2 methods". `×` is named "Remove Resolution filter" and leaves the focus on that filter's button. `All filters, 2` counts every filter in use; the others are seen and cleared in its dialog. There is no second list.
+6. **Dialogs** opened here are the results' filter dialogs, softer: 1px `--bi` border, radius 20 (a phone sheet rounds its top corners only; the full-screen dialog none), a `0 12px 32px rgba(17,17,17,.12)` shadow, a sans 16/24 600 title, pill buttons, 12px fields without number spinners. On the results they are unchanged. Apply stores the choice, and nothing is searched until `Search`.
 
-- Enter or `Search` submits; Shift+Enter breaks the line. Paste, drop and a chosen file only fill the field.
-- A PDB ID turns the button into `Open 1IRO`; the ID is checked first, so an unknown one is answered here.
-- Errors stand under the field and go at the next keystroke. The button is never disabled.
-- The field has the focus on load, except on touch screens, where that would open the keyboard.
-- Back returns here with the text still in the field.
+Up to 520px wide, `Search` takes a row of its own under the paperclip and window size, the window size's controls are 44px wide, and the tray's buttons are 44px high and wrap, `All filters` at the right.
+
+- Enter in either field or `Search` submits; Shift+Enter breaks the line. Paste, drop and a chosen file only fill the field.
+- A PDB ID turns the button into `Open 1IRO` and disables the window size and the filters; the ID is checked first, so an unknown one is answered here.
+- A sequence shorter than the window is searched with a window of its own length; the results say "Window set to 4."
+- The box carries the field's states: focus is a 2px `--ac` border, an error a 2px `--err` border, a file dragged over it a 3px dashed `--ac` outline. Other focus rings here are 2px. Errors stand centred below the tray and go at the next change to their field. `Search` is never disabled.
+- The sequence field has the focus on load, except on touch screens, where that would open the keyboard.
+- Back returns here with the sequence, window size and filters as left.
 
 ### Query bar
 
@@ -342,7 +346,7 @@ Each button is named "Gly 10, helix 0%, strand 1%, other 99%, φ peak 85 to 90, 
 
 State is a residue, a window, and whether all windows are pooled.
 
-- **First load:** the first window with matches, its middle residue, All windows. The Ubiquitin example carries `r=10`, Gly 10.
+- **First load:** the first window with matches, its middle residue, All windows.
 - **Clicking a residue:** if the current window covers it, keep the window and the mode. Otherwise take the first window covering it and switch to All windows.
 - **Clicking a window button:** pools off, that window.
 - The matches table always shows the current window, named in its heading, even in All windows mode.
@@ -456,7 +460,7 @@ Every status is text in place, with no spinner, shimmer or progress bar. Set `ar
 
 | State | What shows |
 |---|---|
-| Start | The start page: heading, empty field, examples. Drawing it needs no request. |
+| Start | The start page: heading, empty box, window size 5, the filter tray. Drawing it needs no request. |
 | Waiting, Updating | As above. A filter, window or sequence change; "Waiting" while the debounce runs, "Updating" while the request runs. |
 | Loading a residue, a window, a page, a preview or an export | The same: old content stays, the section's rule is dashed, "Updating" in the status line. A pager shows "Loading" after 300ms, in place. |
 | No matches in this window | The matches section says "No matches for TLTG with these filters.", or "No matches for TLTG." when none is set. Counts read 0, the plot is an empty frame, the structure rows and the DSSP table are left out. The other windows stay selectable. |
@@ -547,18 +551,18 @@ For interaction and accessibility detail use the `ui-ux-pro-max` skill. This fil
 - Put a number on screen only if it came from the API or, like the density peak, is computed from its counts. The 50, 80 and 95% regions and the smoothing default are settings, not data.
 - Keep the filters in use, the URL and the results in step at all times.
 - Use a 2px black rule to start a section, and white space inside it.
-- Below the header, keep garnet for selection, links, focus, the primary button and density. The one exception is the welcome heading.
+- Below the header, keep garnet for selection, links, focus, the primary button and density.
 - Give every hover readout a tap and a keyboard equivalent.
 - Leave old results on screen while new ones load.
 
 ## Don't
 
-- No subtitles, intro lines, taglines, helper captions, how-to text or "how to read this" notes. Headings, content and control labels only. The one exception is the start page's welcome line.
+- No subtitles, intro lines, taglines, helper captions, how-to text or "how to read this" notes. Headings, content and control labels only.
 - No annotations, tags or callouts on charts: axis ticks, axis names, counts, legends, the color bar and the marks above only.
 - No animation, spinners, skeletons or toasts. The one transition is the 150ms plot cross-fade, and not under reduced motion. No entrance effects.
-- No cards, shadows, rounded corners, glass effects or gradient backgrounds, purple-to-blue heroes included.
+- No cards, shadows, rounded corners, glass effects or gradient backgrounds, purple-to-blue heroes included. The start page's rounded box, tray, pills and dialogs are the only exception.
 - No centered hero with two buttons, three-column feature grid, logo strip, testimonials or pricing table.
-- No emoji or decorative icons. The arrows on Previous and Next, `−` and `+` on the window size, and the `×` that removes a filter phrase are the only symbols used as buttons.
+- No emoji or decorative icons. The arrows on Previous and Next, `−` and `+` on the window size, and the `×` that removes a filter phrase are the only symbols used as buttons, together with the start page's paperclip and its `×` on a filter in use. The start page's filter icons stand beside words, never alone.
 - No system font or single sans for everything: the serif, sans and mono roles are fixed.
 - No stock phrases: "Supercharge", "Unlock", "Seamless", "Revolutionize", "at the speed of thought".
 - No sort arrows or entry titles until the API provides them.

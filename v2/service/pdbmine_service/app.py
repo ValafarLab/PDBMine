@@ -63,13 +63,14 @@ class ClientLimit:
     """Refuse an address that already has many requests in progress. An answer counts until it is sent, and a visitor
     who stops taking it is disconnected. This has to be outermost: only uvicorn's own `send` leads to the connection.
     The files of a page wait for their turn: people behind one address open the site together, and a page that misses
-    one file stays blank."""
+    one file stays blank. Nobody waits once `room` requests are in progress or waiting: a wait takes a connection too."""
 
-    def __init__(self, app, limit, stall=60, patience=5):
-        self.app, self.limit, self.stall, self.patience, self.active, self.waiting = app, limit, stall, patience, {}, {}
+    def __init__(self, app, limit, stall=60, patience=5, room=float("inf")):
+        self.app, self.limit, self.stall, self.patience, self.room = app, limit, stall, patience, room
+        self.active, self.waiting = {}, {}
 
     async def _turn(self, who):
-        if self.waiting.get(who, 0) >= self.limit // 2:
+        if self.waiting.get(who, 0) >= self.limit // 2 or sum(self.active.values()) + sum(self.waiting.values()) >= self.room:
             return
         self.waiting[who] = self.waiting.get(who, 0) + 1
         try:
@@ -216,4 +217,4 @@ def create_app(cfg=None):
 def web(cfg=None):
     """What uvicorn runs. Added as a middleware, the limit would be inside one of Starlette's."""
     cfg = cfg or Config()
-    return ClientLimit(create_app(cfg), cfg.max_per_client, cfg.max_stall)
+    return ClientLimit(create_app(cfg), cfg.max_per_client, cfg.max_stall, room=cfg.max_connections * 4 // 5)

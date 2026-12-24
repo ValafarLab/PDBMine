@@ -2,7 +2,7 @@
 import { METHOD_ORDER, THREE, methodName, plural } from "./ui.js";
 
 export const DEFAULTS = {
-  seq: "", w: 7, before: "", date_field: "release", methods: [], max_resolution: null, organisms: [], nonredundant: null,
+  seq: "", w: 5, before: "", date_field: "release", methods: [], max_resolution: null, organisms: [], nonredundant: null,
   conformers: "first", targets: null, max_r_free: null, max_bfactor: null, min_occupancy: null, exclude_modified: false,
   models: "all", uniprot: [], include_ids: [], exclude_ids: [], exclude_identity: null,
 };
@@ -41,7 +41,7 @@ function read(p) {
   for (const [k, v] of p) {
     if (k === "taxonomy") q.organisms = v.split(",").filter(Boolean).map(id => ({ id, name: "taxonomy " + id, unnamed: true }));
     else if (k === "targets") q.targets = { id: v };
-    else if (!(k in DEFAULTS) || k === "organisms") continue;
+    else if (!Object.hasOwn(DEFAULTS, k) || k === "organisms") continue;
     else if (LISTS.includes(k)) q[k] = v.split(",").filter(Boolean);
     else if (NUMBERS.includes(k)) q[k] = v.trim() && Number.isFinite(Number(v)) ? Number(v) : DEFAULTS[k];
     else if (k === "exclude_modified") q[k] = v === "1";
