@@ -242,7 +242,7 @@ export async function searchPage(main, params, signal, go) {
   const smoothValue = h("output", { class: "mono" }), smooth = h("input", { type: "range", min: 5, max: 30, value: st.sigma, oninput: () => { st.sigma = smooth.valueAsNumber; setView(); strip?.smooth(st.sigma); drawDetails(); remember(); } });
   const smoothBox = h("label", { class: "smooth" }, "Smoothing", smooth, smoothValue);
   const dots = h("input", { type: "checkbox", onchange: () => { st.dots = dots.checked; setView(); remember(); } });
-  const dotsBox = h("label", { class: "check dots" }, dots, `Match dots, up to ${num(MAX_DOTS)}`);
+  const dotsText = h("span", {}), dotsBox = h("label", { class: "check dots" }, dots, dotsText);
   const area = h("button", { class: "toggle touch", "aria-pressed": "false", onclick: () => { const on = area.getAttribute("aria-pressed") !== "true"; area.setAttribute("aria-pressed", String(on)); plot.touchSelect(on); } }, "Select area");
   const pngOf = (p, s) => h("button", { class: "btn", onclick: async () => save(await p.png(`${who(s())}, ${s().all ? "all windows" : "window " + (s().f + 1)}`), `pdbmine_${res.q.seq[s().r]}${s().r + 1}_${st.x}_${st.y}_${st.view}.png`) }, "PNG");
   const options = h("div", { class: "options" }, h("div", { class: "tools" }, axis("x"), axis("y")), smoothBox, dotsBox);
@@ -300,6 +300,8 @@ export async function searchPage(main, params, signal, go) {
   function drawDots() {
     const plots = pinBox.hidden ? [plot] : [plot, pinned];
     dotsBox.classList.toggle("off", st.view !== "density");
+    const limit = !plots.some(p => p.canHide) && plots.some(p => p.tooMany);
+    dotsText.textContent = "Show each match as a dot" + (limit ? ` (only for ${num(MAX_DOTS)} matches or fewer)` : "");
     dots.disabled = st.view !== "density" || !plots.some(p => p.canHide);
     dots.checked = dots.disabled ? plots.some(p => p.dotted) : st.dots;
   }

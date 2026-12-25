@@ -246,6 +246,7 @@ export function anglePlot({ small = false, onselect, ondraft } = {}) {
     },
     get shaped() { return !!view.shape; },
     get dotted() { return view.dots; },
+    get tooMany() { return d.with_angles > MAX_DOTS; },
     get canHide() { return !!d.points && d.with_angles >= MIN_SHAPE && d.with_angles <= MAX_DOTS; },
     cap(n) { cap = n; resize(); },
     box(b) { box = b; draft = null; over(); },
