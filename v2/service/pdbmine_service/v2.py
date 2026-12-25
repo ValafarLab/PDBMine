@@ -1,56 +1,79 @@
 """The v2 API: every field, with filters. Nothing here keeps state except uploaded target lists."""
+import asyncio
 import os
 import tempfile
 import time
+from contextlib import contextmanager
+from functools import wraps
+from typing import Annotated
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 from fastapi import APIRouter
-from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, FailFast, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
 from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
+from .state import CLIENT
 from .targets import Targets
+from .v1_format import frame_matches, write_tar
 
 NUMERIC = (*ANGLES, "acc", "bfactor", "occupancy")
 DECIMALS = {**{k: 2 for k in ANGLES}, "acc": 1, "bfactor": 2, "occupancy": 4}
 MAX_IDS = 20_000
+Texts = Annotated[list[str], FailFast()]       # one error, not one for each wrong item: collecting those holds up everyone
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def few_fields(cls, data):
+        if isinstance(data, dict) and len(data) > 100:      # each unknown one would be an error of its own
+            raise PydanticCustomError("too_many_fields", "too many fields")
+        return data
 
 
 class FilterModel(Strict):
     before: str | None = Field(None, description="Keep entries strictly before this date (YYYY-MM-DD)")
     date_field: str = Field("release", description="release or deposition")
-    methods: list[str] = []
+    methods: Texts = Field([], max_length=100)
     max_resolution: float | None = None
     max_r_free: float | None = None
-    include_ids: list[str] = Field([], max_length=MAX_IDS)
-    exclude_ids: list[str] = Field([], max_length=MAX_IDS)
+    include_ids: Texts = Field([], max_length=MAX_IDS)
+    exclude_ids: Texts = Field([], max_length=MAX_IDS)
     exclude_identity: int | None = Field(None, description="Also drop chains sharing a sequence cluster at this "
                                                            "percent identity with anything excluded")
     exclude_targets: str | None = Field(None, description="id returned by /targets")
-    taxonomy_ids: list[str] = Field([], max_length=1000)
-    uniprot: list[str] = Field([], max_length=1000)
+    taxonomy_ids: Texts = Field([], max_length=1000)
+    uniprot: Texts = Field([], max_length=1000)
     nonredundant: int | None = Field(None, description="Keep one chain per sequence cluster at this identity")
     models: str = Field("all", description="all or first")
     conformers: str = Field("first", description="first, major or all")
     max_bfactor: float | None = None
-    min_occupancy: float | None = None
+    min_occupancy: float | None = Field(None, ge=0, le=1)
     exclude_modified: bool = False
 
 
 class Query(Strict):
     sequence: str
     code_length: int = 1
-    window: int = 7
+    window: int = 5
     filters: FilterModel = FilterModel()
+
+
+class Region(Strict):
+    """Keep the matches whose angles at one residue lie in a rectangle of the plot."""
+    residue: int = Field(ge=0, description="Residue of the sequence, counted from 0")
+    x: str = "phi"
+    y: str = "psi"
+    x_range: tuple[float, float] = Field(description="From, to, in degrees; [170, -170] crosses 180")
+    y_range: tuple[float, float]
 
 
 class FrameQuery(Query):
@@ -58,6 +81,7 @@ class FrameQuery(Query):
 
 
 class MatchQuery(FrameQuery):
+    region: Region | None = None
     offset: int = Field(0, ge=0)
     limit: int = Field(50, ge=1, le=1000)
 
@@ -68,17 +92,45 @@ class DensityQuery(Query):
     x: str = "phi"
     y: str = "psi"
     bins: int = 72
+    fine_bins: int | None = Field(None, description="Also count in this many bins, as `fine_counts`, for smoothing")
+    points: int = Field(0, ge=0, le=5000, description="Also list the angle pairs, when there are at most this many")
+    region: Region | None = Field(None, description="Also count the matches in this region, as `selected`")
+
+
+class StructureQuery(Query):
+    angles: Texts = Field([], max_length=2, description="Two angles, such as phi and psi: also count each of them "
+                                                            "at every residue, over the matches that have both")
+    bins: int = 72
 
 
 class ExportQuery(Query):
     frame: int | None = Field(None, ge=0, description="One window; left out, all of them")
-    format: str = "csv"
+    region: Region | None = Field(None, description="Leaves out the windows that do not contain its residue")
+    format: str = Field("csv", description="csv, parquet, or v1: the tar of small files that PDBMine 1 returned")
 
 
 class TargetUpload(Strict):
     fasta: str
     identity: int = 30
     coverage: float = 0.5
+
+
+class Download(FileResponse):
+    """A temporary file, deleted when it is sent, when the visitor leaves, or when it takes too long."""
+
+    def __init__(self, path, seconds, state, **kw):
+        super().__init__(path, **kw)
+        self.seconds, self.state = seconds, state
+        self.held = CLIENT.get(), os.path.getsize(path)
+        state.hold(*self.held)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            async with asyncio.timeout(self.seconds):
+                await super().__call__(scope, receive, send)
+        finally:
+            os.remove(self.path)
+            self.state.hold(self.held[0], -self.held[1])
 
 
 def _clean(v, digits):
@@ -112,7 +164,8 @@ class Reader:
         return {"chain": a["chain_auth"][c].decode(), "label_chain": a["chain_label"][c].decode(),
                 "organism": n["organism"][a["chain_organism"][c]] or None,
                 "taxonomy_id": n["taxonomy_id"][a["chain_taxonomy_id"][c]] or None,
-                "uniprot": n["uniprot"][a["chain_uniprot"][c]] or None}
+                "uniprot": n["uniprot"][a["chain_uniprot"][c]] or None,
+                "cluster_90": int(a["chain_cluster90"][c]) if a["chain_cluster90"][c] >= 0 else None}
 
     def residues(self, m, w):
         """Per match: {field: [value per residue]}."""
@@ -207,6 +260,14 @@ def router(state):
     r = APIRouter(prefix="/v2/api", tags=["v2"])
     cfg, targets = state.cfg, Targets(state)
 
+    def heavy(f):
+        """Takes a turn, and writes the JSON there and not in the thread that serves everyone."""
+        @wraps(f)
+        def run(*args, **kw):
+            with state.slot():
+                return JSONResponse(f(*args, **kw))
+        return run
+
     def prepare(q):
         s = state.get()
         seq = parse_sequence(q.sequence, q.code_length)
@@ -218,7 +279,7 @@ def router(state):
             raise BadRequest("the window is longer than the sequence")
         f = q.filters.model_dump()
         uid = f.pop("exclude_targets")
-        chains = tuple(targets.load(uid)[1].tolist()) if uid else ()
+        chains = tuple(targets.load(uid, s)[1].tolist()) if uid else ()
         flt = Filters(**{k: tuple(v) if isinstance(v, list) else v for k, v in f.items()}, exclude_chains=chains)
         s.chain_mask(flt)                       # reports a bad filter before any searching
         return s, [seq[i:i + q.window] for i in range(len(seq) - q.window + 1)], flt
@@ -228,10 +289,29 @@ def router(state):
             raise BadRequest(f"there are {len(frames)} windows, counted from 0")
         return frames[i]
 
-    def check_size(s, frames):
-        n = sum(s.count_unfiltered(f) for f in set(frames))
-        if n > cfg.max_scan:
-            raise BadRequest(f"this would read {n:,} fragments; use a longer window")
+    def sizes(s, frames):
+        """How many fragments each window reads."""
+        out = [s.count_unfiltered(f) for f in frames]
+        if sum(out) > cfg.max_scan:
+            raise BadRequest(f"this would read {sum(out):,} fragments; use a longer window")
+        return out
+
+    @contextmanager
+    def reading(s, frames, one_by_one=False):
+        """Memory for the matches of these windows, or for the largest when they are not kept."""
+        n = sizes(s, frames)
+        with state.reading(max(n) if one_by_one else sum(n)):
+            yield
+
+    def select(s, m, region, frame, w):
+        if region is None:
+            return m
+        if not 0 <= region.residue - frame < w:
+            raise BadRequest("that window does not contain the residue of the region")
+        return m[s.in_region(m, region.residue - frame, region.x, region.y, region.x_range, region.y_range)]
+
+    def composition(ss):
+        return {"ss": {c: int(k) for c, k in zip(SS_CODES[1:], ss[1:]) if k}, "ss_missing": int(ss[0])}
 
     @r.get("/info")
     def info():
@@ -244,35 +324,83 @@ def router(state):
                 "options": {"methods": sorted(m for m in s.ix.names["method"] if m), "conformers": list(CONFORMERS),
                             "models": ["all", "first"], "date_fields": ["release", "deposition"],
                             "identity_levels": list(CLUSTER_LEVELS), "angles": list(ANGLES),
-                            "export_formats": ["csv", "parquet"], "target_search": targets.available()},
+                            "export_formats": ["csv", "parquet", "v1"], "target_search": targets.available()},
                 "limits": {"sequence": cfg.max_sequence, "window": cfg.max_window,
-                           "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
+                           "page_residues": cfg.max_page, "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
+
+    @r.get("/organisms")
+    def organisms(q: str = "", taxonomy_id: str = "", limit: int = 20):
+        """Look up organisms by part of their name, or by taxonomy id; most chains first."""
+        text, ids = q.strip().lower()[:100], {x.strip() for x in taxonomy_id.split(",") if x.strip()}
+        hit = [o for o in state.get().organisms if (o[0] in ids if ids else text in o[2] or text == o[0])]
+        if text and not ids:        # its common or usual name starts with the text; then any other hit
+            hit.sort(key=lambda o: not (o[1].lower().startswith(text) or o[0] == text or
+                                        any(x.startswith(text) for x in o[2].split("\n", 1)[0].split(", "))))
+        return {"organisms": [{"taxonomy_id": t, "name": n, "chains": c} for t, n, _, c in
+                              hit[:max(1, min(limit, 100))]]}
 
     @r.post("/search")
+    @heavy
     def search(q: Query):
         """How often each window of the sequence occurs."""
         t = time.perf_counter()
         s, frames, flt = prepare(q)
-        with state.slot():
-            check_size(s, frames)
-            seen = {f: s.counts(s.find(f, flt)) for f in dict.fromkeys(frames)}
+        seen = dict.fromkeys(frames)
+        with reading(s, seen, one_by_one=True):
+            for f in seen:
+                state.check_time()
+                seen[f] = s.counts(s.find(f, flt))
         return {"release": s.ix.release, "window": q.window,
                 "frames": [{"frame": i, "sequence": f, **seen[f]} for i, f in enumerate(frames)],
                 "seconds": round(time.perf_counter() - t, 3)}
 
+    @r.post("/structure")
+    @heavy
+    def structure(q: StructureQuery):
+        """Secondary structure at every residue of the sequence, over all windows that cover it. With `angles`, the
+        distribution of each angle as well."""
+        s, frames, flt = prepare(q)
+        w, n_res = q.window, len(frames) + q.window - 1
+        if len(q.angles) == 1:
+            raise BadRequest("angles must be two angles")
+        s.check_bins(q.bins)
+        n = np.zeros((n_res, len(SS_CODES)), np.int64)
+        turns = np.zeros((n_res, 2, q.bins if q.angles else 0), np.int64)
+        where = {}
+        for i, f in enumerate(frames):
+            where.setdefault(f, []).append(i)
+        with reading(s, where, one_by_one=True):
+            for f, at in where.items():
+                state.check_time()
+                m = s.find(f, flt)
+                ss, t = s.ss_counts(m, w), s.profile(m, w, q.angles, q.bins) if q.angles else 0
+                for i in at:
+                    n[i:i + w] += ss
+                    turns[i:i + w] += t
+        out = [composition(x) for x in n]
+        if q.angles:
+            for r, t in zip(out, turns.tolist()):
+                r["angles"] = t
+        return {"release": s.ix.release, "residues": out}
+
     @r.post("/matches")
+    @heavy
     def matches(q: MatchQuery):
         """The matches of one window, a page at a time."""
         s, frames, flt = prepare(q)
         frag = frame_of(frames, q.frame)
-        with state.slot():
-            check_size(s, [frag])
-            m = s.find(frag, flt)
-            page = Reader(s).matches(m[q.offset:q.offset + q.limit], len(frag))
+        with reading(s, [frag]):
+            m = select(s, s.find(frag, flt), q.region, q.frame, len(frag))
+            page = m[q.offset:q.offset + q.limit]
+            if len(page) * len(frag) > cfg.max_page:
+                raise BadRequest(f"a page can hold {cfg.max_page:,} residues; use a limit of "
+                                 f"{cfg.max_page // len(frag)} or less for this window")
+            page = Reader(s).matches(page, len(frag))
         return {"release": s.ix.release, "frame": q.frame, "sequence": frag, "total": len(m), "offset": q.offset,
                 "matches": page}
 
     @r.post("/density")
+    @heavy
     def density(q: DensityQuery):
         """Angle distribution and secondary structure at one residue of the sequence."""
         s, frames, flt = prepare(q)
@@ -286,56 +414,116 @@ def router(state):
             if not 0 <= q.residue - q.frame < w:
                 raise BadRequest("that window does not contain the residue")
             use = [q.frame]
-        with state.slot():
-            check_size(s, [frames[i] for i in use])
-            total, ss, n = 0, 0, 0
+        with reading(s, [frames[i] for i in use]):
+            total, fine, ss, n, points, found, parts, ss_in = 0, 0, 0, 0, [], [], [], 0
             for i in use:
+                state.check_time()
                 m, off = s.find(frames[i], flt), q.residue - i
-                total = total + s.density(m, off, q.x, q.y, q.bins)
+                vx, vy = s.angle(q.x, m, off), s.angle(q.y, m, off)
+                total = total + s.density(vx, vy, q.bins)
+                if q.fine_bins is not None:
+                    fine = fine + s.density(vx, vy, q.fine_bins)
                 ss = ss + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
                 n += len(m)
-        return {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n,
-                "x": q.x, "y": q.y, "bins": q.bins, "with_angles": int(total.sum()), "counts": total.tolist(),
-                "ss": {c: int(k) for c, k in zip(SS_CODES[1:], ss[1:]) if k}, "ss_missing": int(ss[0])}
+                found.append(m)
+                if q.points and total.sum() <= q.points:
+                    ok = (vx > -32768) & (vy > -32768)
+                    points += np.stack([vx[ok], vy[ok]], axis=1).tolist()
+                if q.region and 0 <= q.region.residue - i < w:
+                    m = select(s, m, q.region, i, w)
+                    parts.append(m)
+                    ss_in = ss_in + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
+            pairs = int(total.sum())
+            out = {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n,
+                   "clusters_90": s.distinct(found, 90), "x": q.x,
+                   "y": q.y, "bins": q.bins, "with_angles": pairs, "counts": total.tolist(), **composition(ss)}
+            if q.fine_bins is not None:
+                out["fine_counts"] = fine.tolist()
+            if q.points:
+                out["points"] = [[a / 100, b / 100] for a, b in points] if pairs <= q.points else None
+            if q.region:
+                if not parts:
+                    raise BadRequest("no window contains both residues")
+                both = Matches(*(np.concatenate([getattr(m, k) for m in parts]) for k in Matches.__slots__))
+                out["selected"] = {**s.counts(both), "clusters_90": s.distinct(parts, 90), **composition(ss_in)}
+        return out
 
     @r.post("/export")
     def export(q: ExportQuery):
-        """All matches with every field, one row per residue."""
+        """All matches with every field, one row per residue; or phi and psi only, in the layout of PDBMine 1."""
+        with state.exporting(), state.slot(5 * cfg.max_seconds):
+            return write_export(q)
+
+    def write_export(q):
         s, frames, flt = prepare(q)
-        if q.format not in ("csv", "parquet"):
-            raise BadRequest("format must be csv or parquet")
+        if q.format not in ("csv", "parquet", "v1"):
+            raise BadRequest("format must be csv, parquet or v1")
         use = range(len(frames)) if q.frame is None else [q.frame]
         if q.frame is not None:
             frame_of(frames, q.frame)
+        if q.region is not None and q.frame is None:
+            use = [i for i in use if 0 <= q.region.residue - i < q.window]
+            if not use:
+                raise BadRequest(f"the sequence has {len(frames) + q.window - 1} residues, counted from 0")
         w, reader, rows = q.window, Reader(s), 0
-        fd, path = tempfile.mkstemp(prefix="export_", suffix="." + q.format, dir=cfg.results)
+        ext = "tar" if q.format == "v1" else q.format
+        fd, path = tempfile.mkstemp(prefix="export_", suffix="." + ext, dir=cfg.results)
+
+        def found_in(i):
+            """The matches to export. Memory is held only while looking: the limits below bound what is kept."""
+            state.check_time()
+            with state.reading(size_of[i]):
+                return select(s, s.find(frames[i], flt), q.region, i, w)
+
+        def v1_frames():
+            """The same filters and region, but v1's one file per match."""
+            found, n = [], 0
+            for i in use:
+                found.append((i, found_in(i)))
+                n += len(found[-1][1])
+                if n * w > cfg.max_v1_residues or n > cfg.max_v1_files:
+                    raise BadRequest(f"too many matches for the v1 format, which stops at {cfg.max_v1_files:,} matches or "
+                                     f"{cfg.max_v1_residues:,} residues; add filters or export one window at a time")
+            for i, m in found:
+                state.check_time()
+                names, tag, phi, psi = frame_matches(s, m, w)
+                # A file name can have 255 characters; the number in front keeps shortened ones apart
+                yield (f"{i * q.code_length:03d}_{''.join(spelled[i:i + w])[:200]}", frames[i], i, [names[k] for k in tag],
+                       phi.tolist(), psi.tolist())
         os.close(fd)
         try:
-            with state.slot():
-                check_size(s, [frames[i] for i in use])
-                writer = None
-                for i in use:
-                    m = s.find(frames[i], flt)
-                    rows += len(m) * w
-                    if rows > cfg.max_export_rows:
-                        raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
-                                         "or export one window at a time")
-                    for at in range(0, max(len(m), 1), 20_000):
-                        part = m[at:at + 20_000]
-                        cols = reader.table(part, w, i, i)
-                        cols["match"] = pa.array(np.repeat(np.arange(at, at + len(part), dtype=np.int32), w))
-                        t = pa.table(cols)
-                        if writer is None:
-                            writer = pacsv.CSVWriter(path, t.schema) if q.format == "csv" else \
-                                pq.ParquetWriter(path, t.schema, compression="zstd")
-                        writer.write_table(t)
+            size_of = dict(zip(use, sizes(s, [frames[i] for i in use])))
+            writer = None
+            if q.format == "v1":
+                text = "".join(q.sequence.split()).upper()
+                spelled = [text[k:k + q.code_length] for k in range(0, len(text), q.code_length)]
+                write_tar(path, v1_frames(), state.check_time)
+            for i in use if q.format != "v1" else ():
+                m = found_in(i)
+                rows += len(m) * w
+                if rows > cfg.max_export_rows:
+                    raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
+                                     "or export one window at a time")
+                size = max(1, 140_000 // w)
+                for at in range(0, max(len(m), 1), size):
+                    state.check_time()
+                    part = m[at:at + size]
+                    cols = reader.table(part, w, i, i)
+                    cols["match"] = pa.array(np.repeat(np.arange(at, at + len(part), dtype=np.int32), w))
+                    t = pa.table(cols)
+                    if writer is None:
+                        writer = pacsv.CSVWriter(path, t.schema) if q.format == "csv" else \
+                            pq.ParquetWriter(path, t.schema, compression="zstd")
+                    writer.write_table(t)
+            if writer:
                 writer.close()
         except BaseException:
             os.remove(path)
             raise
-        media = "text/csv" if q.format == "csv" else "application/vnd.apache.parquet"
-        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}.{q.format}",
-                            background=BackgroundTask(os.remove, path))
+        media = {"csv": "text/csv", "parquet": "application/vnd.apache.parquet", "v1": "application/x-tar"}[q.format]
+        part = (f"_{frames[q.frame][:20]}_window{q.frame + 1}" if q.frame is not None else "_all-windows") + \
+            ("_region" if q.region else "") + ("_v1" if q.format == "v1" else "")
+        return Download(path, cfg.max_download, state, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}{part}.{ext}")
 
     @r.post("/targets")
     def upload_targets(q: TargetUpload):
@@ -344,30 +532,20 @@ def router(state):
         return target_result(uid)
 
     @r.get("/targets/{uid}")
+    @heavy
     def target_result(uid: str):
-        res, chains = targets.load(uid)
         s = state.get()
-        a = s.a
-        order = np.argsort(a["chain_seq"], kind="stable")
-        by_seq = a["chain_seq"][order]
-        out = []
-        for t in res["targets"]:
-            best = {}
-            for seq, ident in t["hits"]:
-                for c in order[np.searchsorted(by_seq, seq):np.searchsorted(by_seq, seq, "right")]:
-                    e = str(s.ix.entry_ids[a["chain_entry"][c]])
-                    best[e] = max(best.get(e, 0), ident)
-            top = sorted(best.items(), key=lambda x: (-x[1], x[0]))
-            out.append({"name": t["name"], "length": t["length"], "entries": len(best),
-                        "closest": [{"entry": e, "identity": i} for e, i in top[:20]]})
+        res, chains = targets.load(uid, s)
+        entries = np.unique(s.a["chain_entry"][chains])
         return {"id": uid, "release": res["release"], "identity": res["identity"], "coverage": res["coverage"],
-                "excluded_chains": len(chains), "excluded_entries": len(np.unique(a["chain_entry"][chains])),
-                "targets": out}
+                "excluded_chains": len(chains), "excluded_entries": len(entries), "targets": res["targets"]}
 
     @r.get("/protein/{pdb_id}")
+    @heavy
     def protein(pdb_id: str, chain: str | None = None, conformers: str = "first", models: str = "first",
-                coordinates: bool = False):
-        """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position."""
+                coordinates: bool = False, residues: bool = True):
+        """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position.
+        `residues=false` lists the chains only."""
         s = state.get()
         a, rd = s.a, Reader(s)
         e = s.ix.entry_lookup.get(pdb_id.upper())
@@ -381,11 +559,16 @@ def router(state):
             if chain is not None and chain not in (a["chain_auth"][c].decode(), a["chain_label"][c].decode()):
                 continue
             runs = s.ix.run_order[s.ix.chain_runs[c]:s.ix.chain_runs[c + 1]]
+            if not residues:
+                out.append({**rd.chain(c), "models": len(runs),
+                            "length": int(a["run_len"][runs[0]]) if len(runs) else 0})
+                continue
             for run in runs[:1] if models == "first" else runs:
                 start, n = int(a["run_start"][run]), int(a["run_len"][run])
                 size += n
-                if size > 400_000:
-                    raise BadRequest("this entry is too large to return whole; ask for one chain")
+                state.check_time()
+                if size > cfg.max_page:
+                    raise BadRequest(f"more than {cfg.max_page:,} residues; ask for one chain or the first model")
                 pos = np.arange(start, start + n)
                 pos = pos[a["aa"][pos] >= LETTER0]
                 conf = np.full(len(pos), MAJOR if conformers == "major" else FIRST, np.int16)
@@ -401,6 +584,8 @@ def router(state):
                                        cols["seq_position"], cols["altloc"]))
                 out.append({**rd.chain(c), "model": int(a["run_model"][run]),
                             "gaps": int((a["aa"][start:start + n] == GAP).sum()), "residues": cols})
+        if chain is not None and not out:
+            raise NotFound(f"{pdb_id.upper()} has no protein chain {chain}")
         return {"release": s.ix.release, **rd.entry(e), "models": int(a["entry_models"][e]), "chains": out}
 
     def coords(s, pdb_id, asym, model, seq, altloc):

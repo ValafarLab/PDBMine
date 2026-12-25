@@ -2,8 +2,8 @@
 
 PDBMine v2 rebuilds the PDBMine database from the PDB's mmCIF archive and adds to it. Everything v1
 offers stays: k-mer queries by 1- or 3-letter codes with custom window sizes, per-protein lookup,
-the CSV results, the REST API (the `/v1` endpoints keep their request and response shapes) and
-Docker images. For the exact code described in the PDBMine paper, use the `v1.0` tag.
+the CSV results (also in v1's file layout), a REST API and Docker images. The `/v1` endpoints are gone;
+`/v2` replaces them. For the exact code described in the PDBMine paper, use the `v1.0` tag.
 
 This folder holds the v2 database builder (`builder/`). The query service and web page follow.
 
@@ -16,7 +16,7 @@ One row per residue, per model, per conformation, for every protein chain in eve
 |---|---|
 | Position | entry, model, chain (label and author ids), entity, sequence position against the full sequence, author numbering |
 | Conformation | altloc label, number of conformations, first / majority flags, conformation occupancy, microheterogeneity flag |
-| Residue | name, one-letter code (modified residues map to their parent; D-amino acids and unknowns to X), modified flag |
+| Residue | name, one-letter code (modified residues map to their parent in the PDB's chemical dictionary; D and beta amino acids and unknowns to X), modified flag |
 | Angles | phi, psi, omega, chi1–chi4 |
 | Quality | CA B-factor and occupancy |
 | Structure (DSSP 4) | 8-state secondary structure, accessibility, relative accessibility |
@@ -51,11 +51,11 @@ docker build -t pdbmine-build v2/builder
 
 # one-off full build from a local mirror of the PDB mmCIF archive
 rsync -rlpt -z --delete --port=33444 rsync.wwpdb.org::ftp/data/structures/divided/mmCIF/ mirror/
-docker run --rm -v $PWD:/w pdbmine-build --log /w/build.log \
+docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build --log /w/build.log \
   build --mirror /w/mirror --cache /w/cache --releases /w/releases
 
 # weekly incremental update straight from the PDB website (no local mirror needed)
-docker run --rm -v $PWD:/w pdbmine-build --log /w/update.log \
+docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build --log /w/update.log \
   update --cache /w/cache --releases /w/releases --staging /w/staging
 ```
 
@@ -63,18 +63,30 @@ docker run --rm -v $PWD:/w pdbmine-build --log /w/update.log \
   changed. `update` compares the cache with the PDB's list of last-modified dates, so a missed
   week catches up on its own; it refuses implausibly large changes (a PDB-wide remediation) and
   suggests a full build instead.
+- `update` finishes what an interrupted run left, and stops without changing anything if more than `--max-removed`
+  entries are missing from the PDB's list. `--max-memory GB` is for small servers: entries over 10 MB compressed run one
+  at a time, and one that needs more memory is left out (or left without secondary structure) and named in the log.
+- Parents of modified residues are listed in `builder/pdbmine_build/parents.tsv`. To pick up newly released ones, run
+  `builder/tools/make_parents.py`, rebuild the image and run `relabel --cache /w/cache`: it corrects the cache without
+  reading the PDB files again, and the next `update` publishes it.
 - Each run publishes a dated release under `releases/` and then points `releases/current` at it in one
   step. A release that lost more than 2% of entries or rows compared with `current` is refused and
   `current` stays as it was. The newest three releases are kept.
 - Tier 1 (everything but secondary structure and accessibility) takes about 15 minutes for the whole
   PDB on 20 cores; DSSP takes most of the rest of the build.
 
+### Every week, on the web server
+
+`update/update.sh` runs the update, builds the index, waits until the service has switched to it, and removes the old
+release. It stops before changing anything if there is too little disk space, and the site keeps the previous data
+if any step fails. `update/pdbmine-update.service` and `.timer` run it on Wednesdays, after the PDB's weekly release.
+
 ## Taking data out
 
 The release always contains everything. Filters apply when you take data out:
 
 ```bash
-docker run --rm -v $PWD:/w pdbmine-build export --release /w/releases/current --out /w/casp15 \
+docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build export --release /w/releases/current --out /w/casp15 \
   --cutoff 2022-05-01 --exclude /w/casp15_targets.txt --conformers first
 ```
 
@@ -100,4 +112,4 @@ entry, and an NMR entry that broke DSSP in the v1 pipeline.
 
 ## Query service
 
-`service/` serves a release over HTTP, with v1's API and a new one. See `service/README.md`.
+`service/` serves a release over HTTP: the website and the API. See `service/README.md`.

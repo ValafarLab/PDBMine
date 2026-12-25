@@ -1,5 +1,6 @@
 """Per-residue geometry (tier 1) from a single-conformation, single-model structure."""
 import math
+import os
 
 import gemmi
 
@@ -12,6 +13,10 @@ RES_T1_FIELDS = [
     "resname", "aa", "is_modified", "phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4", "bfactor", "occupancy",
     "n_x", "n_y", "n_z", "ca_x", "ca_y", "ca_z", "c_x", "c_y", "c_z", "o_x", "o_y", "o_z",
 ]
+
+# Modified residue -> letter of its parent in the PDB's chemical dictionary; written by tools/make_parents.py
+with open(os.path.join(os.path.dirname(__file__), "parents.tsv")) as f:
+    PARENTS = dict(line.split() for line in f)
 
 
 def deg(rad):
@@ -41,6 +46,8 @@ def one_letter(name, comp_type):
     """(code, is_modified). Modified L residues map to their parent; D residues and unknowns to X."""
     if "D-PEPTIDE" in comp_type.get(name, ""):
         return "X", True
+    if name in PARENTS:
+        return PARENTS[name], True
     t = gemmi.find_tabulated_residue(name)
     if t is not None and t.is_amino_acid():
         code = t.one_letter_code

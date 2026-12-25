@@ -1,7 +1,9 @@
 """Fragment search over an opened index: find, filter, and read out matches."""
 import datetime as dt
+import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass, field, fields
+from functools import cached_property
 from threading import Lock
 
 import numpy as np
@@ -24,10 +26,23 @@ ASA_BY_CODE = np.full(LETTER0 + 26, np.nan)
 for _aa, _v in MAX_ASA.items():
     ASA_BY_CODE[ord(_aa) - ord("A") + LETTER0] = _v
 
+COMMON_NAMES = {
+    "9606": "human", "10090": "mouse", "10116": "rat", "9913": "cow, bovine", "9823": "pig", "9986": "rabbit",
+    "9940": "sheep", "9796": "horse", "9031": "chicken", "7955": "zebrafish", "8355": "frog", "7227": "fruit fly",
+    "3702": "thale cress", "562": "e. coli", "83333": "e. coli k-12", "1423": "b. subtilis",
+    "4932": "yeast, baker's yeast", "559292": "yeast s288c",
+}
+
 ANGLES = ("phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4")
 CONFORMERS = ("first", "major", "all")
 FIRST, MAJOR = -1, -2            # conformation codes; >= 0 is an alternate label
-CHUNK = 200_000                  # matches read at a time
+CHUNK = 200_000                  # matches read at a time, for windows of up to 7 residues
+KEEP_MATCHES = 4_000_000         # matches kept from recent searches, about 72 MB
+
+
+def chunk(w):
+    """How many matches of w residues to read at a time."""
+    return CHUNK * 7 // max(w, 7)
 
 
 class NotFound(LookupError):
@@ -86,11 +101,21 @@ class Filters:
     exclude_modified: bool = False
     ids_missing: tuple = field(default=(), compare=False)
 
-    def chain_part(self):
-        """The fields that decide which chains are kept."""
+    @cached_property
+    def chain_key(self):
+        """Stands for the fields that decide which chains are kept."""
         skip = {"models", "conformers", "max_bfactor", "min_occupancy", "exclude_modified", "nonredundant",
                 "ids_missing"}
-        return tuple((f.name, getattr(self, f.name)) for f in fields(self) if f.name not in skip)
+        return self._digest(skip)
+
+    @cached_property
+    def key(self):
+        """Stands for all the fields. Lists of ids can be long, so caches keep this and not the filters."""
+        return self._digest({"ids_missing"})
+
+    def _digest(self, skip):
+        return hashlib.sha256(repr([(f.name, getattr(self, f.name)) for f in fields(self)
+                                    if f.name not in skip]).encode("utf-8", "backslashreplace")).digest()
 
 
 class Matches:
@@ -111,6 +136,7 @@ class Matches:
 class Searcher:
     def __init__(self, index):
         self.ix = index
+        self.check = lambda: None        # called between steps; may raise to stop a long search
         a = self.a = index.a
         self.run_first = np.zeros(len(a["run_chain"]), bool)
         self.run_first[index.run_order[index.chain_runs[:-1][np.diff(index.chain_runs) > 0]]] = True
@@ -121,6 +147,12 @@ class Searcher:
         # Alternates with a different residue type, where the sequence itself changes
         self.het = np.flatnonzero(a["alt_aa"] != a["aa"][self.alt_pos])
         self._chain_masks, self._lock = OrderedDict(), Lock()
+        self._found, self._n_found = OrderedDict(), 0
+
+    def steps(self, n, size):
+        for i in range(0, n, size):
+            self.check()
+            yield i
 
     # ------------------------------------------------------------ finding ---
     def _prefix(self, rank, k):
@@ -187,7 +219,24 @@ class Searcher:
         return p[ok], r[ok]
 
     def find(self, seq, flt=Filters()):
-        """All matches of `seq` that pass the filters, in database order."""
+        """All matches of `seq` that pass the filters, in database order. Recent ones are kept, because one search
+        on the website asks for the same matches several times. Do not change the arrays."""
+        key = seq, flt.key
+        with self._lock:
+            if key in self._found:
+                self._found.move_to_end(key)
+                return self._found[key]
+        m = self._find(seq, flt)
+        if len(m) <= KEEP_MATCHES // 4:
+            with self._lock:
+                if key not in self._found:
+                    self._found[key] = m
+                    self._n_found += len(m) + 100
+                while self._n_found > KEEP_MATCHES:
+                    self._n_found -= len(self._found.popitem(last=False)[1]) + 100
+        return m
+
+    def _find(self, seq, flt):
         codes = encode(seq)
         w = len(codes)
         pos = self._positions(codes)
@@ -215,14 +264,15 @@ class Searcher:
 
     def _verify(self, pos, conf, codes):
         m = Matches(pos, conf, pos)      # runs are not known yet and not needed
-        ok = np.concatenate([(self.read("aa", m[i:i + CHUNK], len(codes)) == codes).all(axis=1)
-                             for i in range(0, len(pos), CHUNK)] or [np.zeros(0, bool)])
+        size = chunk(len(codes))
+        ok = np.concatenate([(self.read("aa", m[i:i + size], len(codes)) == codes).all(axis=1)
+                             for i in self.steps(len(pos), size)] or [np.zeros(0, bool)])
         return pos[ok], conf[ok]
 
     # ---------------------------------------------------------- filtering ---
     def chain_mask(self, flt):
         """Chains kept by the entry- and chain-level filters."""
-        key = flt.chain_part()
+        key = flt.chain_key
         with self._lock:
             if key in self._chain_masks:
                 self._chain_masks.move_to_end(key)
@@ -230,9 +280,9 @@ class Searcher:
         a, ix = self.a, self.ix
         e = np.ones(len(a["entry_id"]), bool)
         cut = _date(flt.before, "before")
+        if flt.date_field not in ("release", "deposition"):
+            raise BadRequest("date_field must be release or deposition")
         if cut is not None:
-            if flt.date_field not in ("release", "deposition"):
-                raise BadRequest("date_field must be release or deposition")
             d = a["entry_released" if flt.date_field == "release" else "entry_deposited"]
             e &= (d > 0) & (d < cut)      # no date: cannot show it is early enough
         if flt.methods:
@@ -262,13 +312,28 @@ class Searcher:
         for values, name in ((flt.taxonomy_ids, "taxonomy_id"), (flt.uniprot, "uniprot")):
             if values:
                 want = {str(v).upper() for v in values}
-                codes = [i for i, v in enumerate(ix.names[name]) if v and v.upper() in want]
+                # A fusion chain lists several, comma separated
+                codes = [i for i, v in enumerate(ix.names[name]) if v and not want.isdisjoint(v.upper().split(","))]
                 mask &= np.isin(a["chain_" + name], codes)
         with self._lock:
             self._chain_masks[key] = mask
             while len(self._chain_masks) > 32:
                 self._chain_masks.popitem(last=False)
         return mask
+
+    @cached_property
+    def organisms(self):
+        """(taxonomy id, usual name, all its names in lower case, one per line, chains), most chains first."""
+        a, n = self.a, self.ix.names
+        pair = a["chain_taxonomy_id"].astype(np.int64) * len(n["organism"]) + a["chain_organism"]
+        names = {}
+        for p, k in zip(*(x.tolist() for x in np.unique(pair, return_counts=True))):
+            tax, name = n["taxonomy_id"][p // len(n["organism"])], n["organism"][p % len(n["organism"])]
+            if tax and "," not in tax and name:
+                names.setdefault(tax, []).append((k, name))
+        out = [(t, max(v)[1], "\n".join([COMMON_NAMES.get(t, "")] + [x.lower() for _, x in v]), sum(k for k, _ in v))
+               for t, v in names.items()]
+        return sorted(out, key=lambda x: (-x[3], x[1]))
 
     def clusters(self, level):
         if level not in CLUSTER_LEVELS:
@@ -291,8 +356,9 @@ class Searcher:
         m = m[keep]
         if flt.max_bfactor is not None or flt.min_occupancy is not None or flt.exclude_modified:
             ok = np.ones(len(m), bool)
-            for i in range(0, len(m), CHUNK):
-                part, k = m[i:i + CHUNK], ok[i:i + CHUNK]
+            size = chunk(w)
+            for i in self.steps(len(m), size):
+                part, k = m[i:i + size], ok[i:i + size]
                 if flt.max_bfactor is not None:
                     k &= (self.read("bfactor", part, w) <= flt.max_bfactor).all(axis=1)
                 if flt.min_occupancy is not None:
@@ -305,13 +371,23 @@ class Searcher:
             m = self._one_per_cluster(m, flt.nonredundant)
         return m
 
+    def cluster_of(self, chain, level):
+        cl = self.clusters(level)[chain].astype(np.int64)
+        return np.where(cl < 0, -1 - chain.astype(np.int64), cl)    # not in any cluster: stands alone
+
+    def distinct(self, parts, level):
+        """Sequence clusters among the chains of several sets of matches, each counted once."""
+        seen = np.zeros(len(self.a["run_chain"]), bool)
+        for m in parts:
+            seen[m.run] = True
+        return len(np.unique(self.cluster_of(np.unique(self.a["run_chain"][seen]), level)))
+
     def _one_per_cluster(self, m, level):
         """Keep the best-resolved chain of each cluster among the matches (its first matching model)."""
         a = self.a
         runs = np.unique(m.run)
         chain = a["run_chain"][runs]
-        cl = a[f"chain_cluster{level}"][chain].astype(np.int64)
-        cl = np.where(cl < 0, -1 - chain.astype(np.int64), cl)      # not in any cluster: stands alone
+        cl = self.cluster_of(chain, level)
         res = np.nan_to_num(a["entry_resolution"][a["chain_entry"][chain]], nan=np.inf)
         order = np.lexsort((runs, res, cl))
         lead = np.ones(len(order), bool)
@@ -390,25 +466,54 @@ class Searcher:
     def ss_counts(self, m, w):
         """Secondary structure composition at each position of the fragment."""
         n = np.zeros((w, len(SS_CODES)), np.int64)
-        for i in range(0, len(m), CHUNK):
-            ss = self.read("ss", m[i:i + CHUNK], w)
+        for i in self.steps(len(m), chunk(w)):
+            ss = self.read("ss", m[i:i + chunk(w)], w)
             for j in range(w):
                 n[j] += np.bincount(ss[:, j], minlength=len(SS_CODES))
         return n
 
-    def density(self, m, offset, x="phi", y="psi", bins=72):
-        """Counts of (x, y) angle pairs at one position of the fragment. Row = y bin, column = x bin."""
-        if x not in ANGLES or y not in ANGLES:
+    def angle(self, name, m, offset):
+        """One angle at one position of the fragment, in hundredths of a degree; -32768 where undefined."""
+        if name not in ANGLES:
             raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
+        out = [self.read(name, Matches(m.pos[i:i + CHUNK] + offset, m.conf[i:i + CHUNK], m.run[i:i + CHUNK]), 1)[:, 0]
+               for i in self.steps(len(m), CHUNK)]
+        return np.concatenate(out).astype(np.int64) if out else np.zeros(0, np.int64)
+
+    def in_region(self, m, offset, x, y, x_range, y_range):
+        """Which matches have both angles in the ranges, start included and end not. A range may cross 180."""
+        keep = np.ones(len(m), bool)
+        for name, (lo, hi) in ((x, x_range), (y, y_range)):
+            if not (-180 <= lo <= 180 and -180 <= hi <= 180) or lo == hi:
+                raise BadRequest("a range must be two different angles between -180 and 180")
+            v, lo, hi = self.angle(name, m, offset), round(lo * 100), round(hi * 100)
+            keep &= (v > -32768) & ((v - lo) % 36000 < ((hi - lo) % 36000 or 36000))
+        return keep
+
+    def profile(self, m, w, angles, bins=72):
+        """Counts of each of two angles at each position of the fragment, over the matches that have both there:
+        shape (w, 2, bins). These are the sums of the rows and columns of `density`."""
+        self.check_bins(bins)
+        if any(a not in ANGLES for a in angles):
+            raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
+        n = np.zeros((w, 2, bins), np.int64)
+        for i in self.steps(len(m), chunk(w)):
+            v = [self.read(a, m[i:i + chunk(w)], w).astype(np.int64) for a in angles]
+            ok = (v[0] > -32768) & (v[1] > -32768)
+            for k in range(2):
+                b = ((v[k] + 18000) % 36000) // (36000 // bins)
+                for j in range(w):
+                    n[j, k] += np.bincount(b[ok[:, j], j], minlength=bins)
+        return n
+
+    @staticmethod
+    def check_bins(bins):
         if not (4 <= bins <= 360 and 360 % bins == 0):
             raise BadRequest("bins must divide 360 and be between 4 and 360")
-        size = 36000 // bins
-        h = np.zeros(bins * bins, np.int64)
-        for i in range(0, len(m), CHUNK):
-            part = m[i:i + CHUNK]
-            at = Matches(part.pos + offset, part.conf, part.run)
-            vx, vy = (self.read(k, at, 1)[:, 0].astype(np.int64) for k in (x, y))
-            ok = (vx > -32768) & (vy > -32768)
-            bx, by = (((v[ok] + 18000) % 36000) // size for v in (vx, vy))     # +180 and -180 are one angle
-            h += np.bincount(by * bins + bx, minlength=bins * bins)
-        return h.reshape(bins, bins)
+
+    def density(self, vx, vy, bins=72):
+        """Counts of (x, y) angle pairs. Row = y bin, column = x bin."""
+        self.check_bins(bins)
+        ok = (vx > -32768) & (vy > -32768)
+        bx, by = (((v[ok] + 18000) % 36000) // (36000 // bins) for v in (vx, vy))     # +180 and -180 are one angle
+        return np.bincount(by * bins + bx, minlength=bins * bins).reshape(bins, bins)

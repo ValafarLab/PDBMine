@@ -1,0 +1,14 @@
+# The PDBMine container answers requests and starts no connection itself, to the internet or to this machine.
+# A table of its own, so that ufw and Docker's rules stay as they are.
+table inet pdbmine
+delete table inet pdbmine
+table inet pdbmine {
+    chain to_host {
+        type filter hook input priority -10; policy accept;
+        iifname "br-pdbmine*" ct state != { established, related } counter drop
+    }
+    chain to_outside {
+        type filter hook forward priority -10; policy accept;
+        iifname "br-pdbmine*" ct state != { established, related } counter drop
+    }
+}

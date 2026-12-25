@@ -9,6 +9,7 @@
 import json
 import os
 import shutil
+import sys
 from collections import Counter
 
 import pandas as pd
@@ -85,6 +86,29 @@ def test_water_reusing_residue_number():
     r = rows[(rows.label_asym_id == "A") & (rows.label_seq == 433)]
     assert list(r.altloc) == ["A", "B"]
     assert list(r.is_first_conformer) == [True, False] and r.is_major_conformer.sum() == 1
+
+
+def test_modified_residues_get_the_letter_of_their_parent():
+    from pdbmine_build.geometry import one_letter
+    assert [one_letter(n, {}) for n in ("LYS", "MSE", "DM0", "PCA", "SEP")] == [
+        ("K", False), ("M", True), ("K", True), ("Q", True), ("S", True)]
+    # D residue, unknown residue, beta amino acid: phi and psi cannot be compared with those of a normal residue
+    assert [one_letter(n, {"DAL": "D-PEPTIDE LINKING"}) for n in ("DAL", "UNK", "B3K")] == [("X", True)] * 3
+
+
+def test_relabel_changes_only_the_letters(tmp_path, monkeypatch):
+    from pdbmine_build import cli
+    c = str(tmp_path)
+    run_stage("t1", [f("1ejg"), f("1d3z")], c, 1)
+    old, meta = cache.read_table(c, "t1", "1EJG"), cache.read_meta(c, "t1", "1EJG")
+    monkeypatch.setattr(cli, "PARENTS", {"THR": "Z"})
+    cli.main(["relabel", "--cache", c, "--workers", "2"])
+    new = cache.read_table(c, "t1", "1EJG")
+    assert new.drop(["aa"]) == old.drop(["aa"]) and new.schema == old.schema and cache.read_meta(c, "t1", "1EJG") == meta
+    assert [b if n != "THR" else "T" for n, b in zip(new["resname"].to_pylist(), new["aa"].to_pylist())] == old["aa"].to_pylist()
+    assert new["aa"].to_pylist().count("Z") == old["resname"].to_pylist().count("THR") > 0
+    assert os.path.exists(tmp_path / "unpublished")         # so that the next update publishes it
+    assert cache.relabel(c, "1EJG", {"THR": "Z"}) == 0
 
 
 def test_no_protein():
@@ -180,3 +204,122 @@ def test_counts_match_conformer_rule():
     extra = df[~df.is_first_conformer]
     assert len(first) == first.groupby(KEY).ngroups
     assert Counter(extra.altloc) and set(extra.altloc) <= {"B", "C"}
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    """The PDB as `update` sees it, with the entries in tests/data."""
+    from pdbmine_build import cli
+    pdb = {"1D3Z": "a", "7EFD": "a", "1EJG": "a"}
+
+    def fetch(pid, dest):
+        return shutil.copy(f(pid.lower()), dest)
+    monkeypatch.setattr(cli, "holdings_last_modified", lambda: dict(pdb))
+    monkeypatch.setattr(cli, "download_entry", fetch)
+    monkeypatch.setattr(cli, "sequence_clusters", lambda: {90: {"1D3Z_1": 7}})
+
+    def run(*more):
+        cli.main(["update", "--cache", str(tmp_path / "c"), "--releases", str(tmp_path / "r"), "--workers", "2",
+                  "--staging", str(tmp_path / "s"), *more])
+        return json.load(open(tmp_path / "r" / "current" / "build_info.json"))
+    os.makedirs(tmp_path / "r")
+    return pdb, run, str(tmp_path / "c"), monkeypatch, cli
+
+
+@pytest.mark.skipif(not HAVE_DSSP, reason="mkdssp not installed")
+def test_update_finishes_what_was_interrupted(web, tmp_path):
+    pdb, run, c, monkeypatch, cli = web
+    real = cli.run_stage
+
+    def stop_before_t2(stage, *a, **k):
+        if stage == "t2":
+            raise KeyboardInterrupt
+        return real(stage, *a, **k)
+    monkeypatch.setattr(cli, "run_stage", stop_before_t2)
+    with pytest.raises(KeyboardInterrupt):
+        run()
+    assert cache.cached_ids(c, "t1") and not cache.cached_ids(c, "t2")
+    monkeypatch.setattr(cli, "run_stage", real)
+
+    def down():
+        raise OSError("no clusters")
+    monkeypatch.setattr(cli, "sequence_clusters", down)      # stops after the entries are done, before the release
+    with pytest.raises(OSError):
+        run()
+    assert not os.path.exists(tmp_path / "r" / "current") and len(cache.cached_ids(c, "t2")) == 3
+    monkeypatch.setattr(cli, "sequence_clusters", lambda: {90: {"1D3Z_1": 7}})
+    info = run()
+    assert info["n_entries"] == 3 and info["n_entries_tier2_missing"] == 0 and info["changed"] == 0
+    assert run() == info        # nothing new: no new release
+    pdb["1D3Z"] = "b"           # a new date with the same content is stored, and seen once only
+    assert cache.read_meta(c, "t1", "1D3Z")["entry"]["pdb_last_modified"] == "a"
+    shutil.rmtree(tmp_path / "r")       # releases are named by the minute
+    os.makedirs(tmp_path / "r")
+    run("--no-clusters")
+    assert cli._cached(c) == (pdb, set())
+
+
+@pytest.mark.skipif(not HAVE_DSSP, reason="mkdssp not installed")
+def test_update_refuses_an_incomplete_list(web):
+    pdb, run, c, *_ = web
+    run()
+    del pdb["1D3Z"], pdb["7EFD"]
+    with pytest.raises(SystemExit, match="looks incomplete"):
+        run("--max-removed", "1")
+    assert len(cache.cached_ids(c)) == 3
+
+
+@pytest.mark.skipif(not HAVE_DSSP or not sys.platform.startswith("linux"), reason="needs mkdssp and Linux memory limits")
+def test_memory_limit(tmp_path, monkeypatch):
+    from pdbmine_build import pipeline
+    c, files = str(tmp_path / "c"), [f("7efd"), f("1ejg")]
+    assert run_stage("t1", files, c, 2, max_memory=4e9)["ok"] == 2
+    monkeypatch.setattr(pipeline, "LARGE", os.path.getsize(f("1ejg")))        # 7efd is large
+    s = run_stage("t2", files, c, 2, max_memory=1e7)        # too little for either
+    assert s["partial"] == 2 and all(cache.read_meta(c, "t2", x)["error"] for x in ("7EFD", "1EJG"))
+    assert run_stage("t2", files, c, 2, max_memory=1e7)["processed"] == 0       # not tried again
+
+
+@pytest.mark.skipif(not HAVE_DSSP, reason="mkdssp not installed")
+def test_an_entry_that_fails_keeps_its_old_data(web, tmp_path):
+    pdb, run, c, monkeypatch, cli = web
+    run()
+    before = cache.read_meta(c, "t1", "7EFD"), cache.read_meta(c, "t2", "7EFD")
+
+    def broken(pid, dest):
+        path = os.path.join(dest, pid.lower() + ".cif.gz")
+        with open(path, "wb") as fh:
+            fh.write(b"not an entry")
+        return path
+    monkeypatch.setattr(cli, "download_entry", broken)
+    shutil.rmtree(tmp_path / "r")
+    os.makedirs(tmp_path / "r")
+    pdb["7EFD"] = "b"
+    assert run()["n_entries"] == 3
+    assert (cache.read_meta(c, "t1", "7EFD"), cache.read_meta(c, "t2", "7EFD")) == before
+
+
+def _killed(job):
+    os.kill(os.getpid(), 9)
+
+
+def _same(job):
+    return job
+
+
+LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux memory limits")
+
+
+@LINUX
+def test_more_jobs_than_one_batch():
+    from pdbmine_build.pipeline import _run
+    assert sorted(_run(_same, range(950), 2, 4e9)) == list(range(950))
+
+
+@LINUX
+def test_a_killed_worker_does_not_hang():
+    from concurrent.futures.process import BrokenProcessPool
+
+    from pdbmine_build.pipeline import _run
+    with pytest.raises(BrokenProcessPool):
+        list(_run(_killed, [1, 2, 3], 2, 4e9))

@@ -3,12 +3,15 @@
   build     full build from a local mmCIF mirror (the one-off initial build)
   update    incremental update from the PDB website: fetch new/changed entries, drop removed ones
   assemble  publish a release from the cache
+  relabel   apply a new parents.tsv to the cache, without reading the PDB files again; the next update publishes it
   export    take a filtered copy of a release (date cutoff, exclusions, conformations)
   status    show what the cache and current release contain
 """
 import argparse
+import functools
 import json
 import logging
+import multiprocessing as mp
 import os
 import shutil
 import sys
@@ -18,6 +21,7 @@ from .assemble import assemble, prune
 from .defs import SCHEMA_VERSION
 from .entry import pdb_id_from_path
 from .export import CONFORMERS, export
+from .geometry import PARENTS
 from .pipeline import run_stage, versions
 from .sources import download_entry, holdings_last_modified, sequence_clusters
 
@@ -51,6 +55,8 @@ def _clusters(args):
     try:
         return sequence_clusters()
     except Exception as e:  # clusters are an annotation; a release without them is still valid
+        if args.cmd == "update":        # but it must not replace one that has them
+            raise
         log.warning("could not fetch sequence clusters: %s", e)
         return None
 
@@ -80,20 +86,35 @@ def cmd_build(args):
                         "versions_t2": None if args.tier1_only else versions("t2")})
 
 
+def _cached(cache_dir):
+    """{PDB ID: last-modified date} of the entries in the cache, and those whose tier 2 an interrupted run left out."""
+    dates, unfinished = {}, set()
+    for pid in cache.cached_ids(cache_dir, "t1"):
+        m1, m2 = (cache.read_meta(cache_dir, stage, pid) or {} for stage in ("t1", "t2"))
+        dates[pid] = m1.get("entry", {}).get("pdb_last_modified")
+        if m1.get("source", {}).get("sha256") != m2.get("source", {}).get("sha256"):
+            unfinished.add(pid)
+    return dates, unfinished
+
+
 def cmd_update(args):
     lm = holdings_last_modified()
-    cached = {}
-    for pid in cache.cached_ids(args.cache, "t1"):
-        meta = cache.read_meta(args.cache, "t1", pid)
-        cached[pid] = (meta or {}).get("entry", {}).get("pdb_last_modified")
-    changed = sorted(pid for pid, ts in lm.items() if cached.get(pid) != ts)
+    cached, unfinished = _cached(args.cache)
+    changed = sorted(pid for pid, ts in lm.items() if cached.get(pid) != ts or pid in unfinished)
     removed = sorted(set(cached) - set(lm))
-    log.info("update: %d released, %d cached, %d new or changed, %d removed", len(lm), len(cached), len(changed),
-             len(removed))
+    log.info("update: %d released, %d cached, %d new or changed, %d of them unfinished, %d removed", len(lm), len(cached),
+             len(changed), len(unfinished), len(removed))
+    if len(removed) > args.max_removed:
+        raise SystemExit(f"{len(removed)} cached entries are not in the PDB's list (limit {args.max_removed}). The list "
+                         f"looks incomplete; nothing was changed.")
     if len(changed) > args.max_changed:
         raise SystemExit(f"{len(changed)} entries changed (limit {args.max_changed}). This looks like a PDB-wide "
                          f"remediation or a missing cache: run a full build instead, or raise --max-changed.")
     os.makedirs(args.staging, exist_ok=True)
+    os.makedirs(args.cache, exist_ok=True)
+    pending = os.path.join(args.cache, "unpublished")       # until a release has what this run, or one before, changed
+    if changed or removed:
+        open(pending, "w").close()
     files, failed = [], []
     for i, pid in enumerate(changed, 1):
         try:
@@ -105,13 +126,20 @@ def cmd_update(args):
     for pid, err in failed:
         log.warning("download failed %s: %s", pid, err)
     if files:
-        _report(run_stage("t1", files, args.cache, args.workers, last_modified=lm))
-        _report(run_stage("t2", files, args.cache, args.workers, dssp_timeout=args.dssp_timeout))
+        memory = args.max_memory and int(args.max_memory * 1e9)
+        # Every file, so that the date is stored even if only the date changed
+        s1 = run_stage("t1", files, args.cache, args.workers, last_modified=lm, force=True, max_memory=memory)
+        _report(s1)
+        failed_t1 = {pid for pid, status, _ in s1["problems"] if status == "error"}      # these keep what they had
+        files = [f for f in files if pdb_id_from_path(f) not in failed_t1]
+        _report(run_stage("t2", files, args.cache, args.workers, dssp_timeout=args.dssp_timeout, max_memory=memory))
     for pid in removed:
         cache.remove(args.cache, pid)
-    if changed or removed or args.always_publish:
+    if os.path.exists(pending) or args.always_publish:
         _publish(args, {"source": "update", "changed": len(files), "removed": len(removed),
                         "download_failures": len(failed)})
+        if os.path.exists(pending):
+            os.remove(pending)
     else:
         log.info("nothing changed; current release kept")
     if not args.keep_staging:
@@ -120,6 +148,15 @@ def cmd_update(args):
 
 def cmd_assemble(args):
     _publish(args, {"source": "assemble"})
+
+
+def cmd_relabel(args):
+    ids = cache.cached_ids(args.cache, "t1")
+    with mp.Pool(args.workers) as pool:
+        counts = pool.map(functools.partial(cache.relabel, args.cache, parents=PARENTS), ids, chunksize=200)
+    if any(counts):
+        open(os.path.join(args.cache, "unpublished"), "w").close()
+    log.info("relabel: %d residues in %d of %d entries", sum(counts), sum(map(bool, counts)), len(ids))
 
 
 def cmd_export(args):
@@ -172,6 +209,9 @@ def main(argv=None):
     workers(u)
     u.add_argument("--staging", required=True, help="temporary download directory")
     u.add_argument("--max-changed", type=int, default=20000)
+    u.add_argument("--max-removed", type=int, default=1000)
+    u.add_argument("--max-memory", type=float, help="GB for all workers and DSSP together; an entry that needs more is "
+                                                    "left out, or left without secondary structure")
     u.add_argument("--keep-staging", action="store_true")
     u.add_argument("--always-publish", action="store_true")
     u.set_defaults(fn=cmd_update)
@@ -179,6 +219,11 @@ def main(argv=None):
     a = sub.add_parser("assemble", help="publish a release from the cache")
     common(a)
     a.set_defaults(fn=cmd_assemble)
+
+    r = sub.add_parser("relabel", help="apply a new table of modified residues to the cache")
+    common(r, releases=False)
+    r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    r.set_defaults(fn=cmd_relabel)
 
     e = sub.add_parser("export", help="filtered copy of a release")
     e.add_argument("--release", required=True, help="a release directory, e.g. RELEASES/current")
