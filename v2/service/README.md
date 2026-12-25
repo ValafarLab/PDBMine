@@ -17,6 +17,20 @@ docker run -d --name pdbmine -p 127.0.0.1:8077:8077 --restart unless-stopped \
   -v $PWD/index:/data/index:ro -v $PWD/releases:/data/releases:ro -v pdbmine-results:/data/results pdbmine-service
 ```
 
+The service never needs to start a connection. To keep it from doing so, to the internet or to other services on the
+same machine, give it a network of its own and drop what comes from there (`../network`, needs nftables):
+
+```bash
+sudo install -D -m 644 ../network/pdbmine-network.nft /etc/pdbmine/pdbmine-network.nft
+sudo install -m 644 ../network/pdbmine-network.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now pdbmine-network
+docker network create -o com.docker.network.bridge.name=br-pdbmine \
+  -o com.docker.network.bridge.enable_ip_masquerade=false pdbmine
+```
+
+Then add `--network pdbmine --dns 192.0.2.1` to `docker run`. The address is a reserved one that nothing answers, so
+names are not looked up either. The weekly update runs in its own container on Docker's normal network.
+
 `index` publishes in one step (`index/current`); a running service switches to it within about a minute of the next
 request, with no restart. `/data/releases` is only needed for coordinates.
 
