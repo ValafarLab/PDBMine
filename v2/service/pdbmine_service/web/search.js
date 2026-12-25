@@ -33,7 +33,7 @@ export async function searchPage(main, params, signal, go) {
   const boxOf = t => { const v = (t || "").split(",").map(Number); return v.length === 4 && v.every(x => Number.isFinite(x) && Math.abs(x) <= 180) && v[0] !== v[1] && v[2] !== v[3] ? v : null; };
   const sm = Number(params.get("sm"));
   const st = { r: whole("r"), f: whole("window"), all: !params.has("only"), x: angle("x", "phi"), y: angle("y", "psi"), box: boxOf(params.get("box")), offset: 0,
-    view: params.get("view") === "counts" ? "counts" : "density", sigma: Number.isInteger(sm) && sm >= 5 && sm <= 30 ? sm : 9, dots: params.get("dots") !== "0",
+    view: params.get("view") === "counts" ? "counts" : "density", sigma: Number.isInteger(sm) && sm >= 5 && sm <= 30 ? sm : 9, dots: params.get("dots") === "1",
     pin: whole("pin") == null ? null : { r: whole("pin"), f: whole("pinw"), all: whole("pinw") == null } };
   let res = null;                           // the results on screen: { q, body, frames, N, W, F, cache }
 
@@ -282,7 +282,7 @@ export async function searchPage(main, params, signal, go) {
     if (st.y !== "psi") p.set("y", st.y);
     if (st.view !== "density") p.set("view", st.view);
     if (st.sigma !== 9) p.set("sm", st.sigma);
-    if (!st.dots) p.set("dots", 0);
+    if (st.dots) p.set("dots", 1);
     if (st.box) p.set("box", st.box.join(","));
     if (st.pin) { p.set("pin", st.pin.r + 1); if (!st.pin.all) p.set("pinw", st.pin.f + 1); }
     last = p.toString();
