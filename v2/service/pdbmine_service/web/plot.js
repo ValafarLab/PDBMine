@@ -83,7 +83,7 @@ export function anglePlot({ small = false, onselect, ondraft } = {}) {
     h("div", { class: "xaxis mono" }, TICKS.map(t => h("span", { style: { left: (t + 180) / 3.6 + "%" } }, minus(t))), xName = h("b")),
     h("div", { class: "under" }, legend, read));
   let d = {}, names = ["x", "y"], text = "", css = 0, cap = 8, cursor = null, mark = null, box = null, draft = null, touchSelect = false;
-  const view = { kind: "density", sigma: 9, shape: null, dots: false };
+  const view = { kind: "density", sigma: 9, shape: null, show: true, dots: false };
 
   function resize() {
     const next = small ? el.clientWidth - 2 : 72 * Math.max(3, Math.min(cap, Math.floor((el.clientWidth - 46) / 72)));
@@ -96,7 +96,7 @@ export function anglePlot({ small = false, onselect, ondraft } = {}) {
   }
   function shape() {
     const n = d.with_angles || 0;
-    view.dots = !!d.points && n <= MAX_DOTS;
+    view.dots = !!d.points && n <= MAX_DOTS && (view.show || n < MIN_SHAPE);
     view.shape = null;
     if (view.kind !== "density" || !d.fine_counts || n < MIN_SHAPE || !view.sigma) return;
     const z = smooth(d.fine_counts, view.sigma);
@@ -218,7 +218,7 @@ export function anglePlot({ small = false, onselect, ondraft } = {}) {
     canvas.setAttribute("aria-label", text + (p && view.kind === "density" && !view.shape ? ", matches only" : p ? `, ${view.kind} view, densest at ${names[0]} ${range(p.x, 72)}, ${names[1]} ${range(p.y, 72)}` : ""));
     const swatch = (k, t) => h("span", {}, h("i", { class: "swatch " + k }), t);
     legend.replaceChildren(...!d.max ? [] : view.kind === "counts" ? [h("span", {}, "1"), h("i", { class: "scale" }), h("span", {}, `${num(d.max)} per 5° bin`)] :
-      [...view.shape ? [swatch("r50", "50%"), swatch("r80", "80%"), swatch("r95", "95% of density")] : [], ...view.dots ? [swatch("dot", "match")] : []]);
+      [...view.shape ? [swatch("r50", "50%"), swatch("r80", "80%"), swatch("r95", "95% of density")] : [], ...view.dots ? [swatch("dot", "match")] : !view.show && d.points ? [h("span", { class: "gone" }, h("i", { class: "swatch dot" }), "match")] : []]);     // keeps its place, so nothing moves
   }
   new ResizeObserver(resize).observe(el);
 
@@ -238,13 +238,15 @@ export function anglePlot({ small = false, onselect, ondraft } = {}) {
       xName.textContent = axes[0]; yName.textContent = axes[1];
       redraw(true); label(); describe();
     },
-    view(kind, sigma) {
-      if (kind === view.kind && sigma === view.sigma) return;
+    view(kind, sigma, show = true) {
+      if (kind === view.kind && sigma === view.sigma && show === view.show) return;
       const fade = kind !== view.kind;
-      view.kind = kind; view.sigma = sigma;
+      view.kind = kind; view.sigma = sigma; view.show = show;
       if (d.counts) { shape(); redraw(fade); label(); }
     },
     get shaped() { return !!view.shape; },
+    get dotted() { return view.dots; },
+    get canHide() { return !!d.points && d.with_angles >= MIN_SHAPE && d.with_angles <= MAX_DOTS; },
     cap(n) { cap = n; resize(); },
     box(b) { box = b; draft = null; over(); },
     mark(p) { mark = p && p[0] != null && p[1] != null ? p : null; over(); },

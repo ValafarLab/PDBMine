@@ -3,7 +3,7 @@ import { ANGLES, GROUPS, api, deg, disclosure, flag, getJson, h, info, minus, nu
 import { changes, cleanSequence, copy, fromParams, isPdbId, readFile, toBody, toParams } from "./query.js";
 import { filterSentence, openEditor } from "./filters.js";
 import { downloadButton, downloadError, downloadsFrom } from "./download.js";
-import { anglePlot, extent, MIN_SHAPE } from "./plot.js";
+import { anglePlot, extent, MAX_DOTS, MIN_SHAPE } from "./plot.js";
 import { smooth as spread } from "./kde.js";
 import { landscape } from "./landscape.js";
 
@@ -33,7 +33,7 @@ export async function searchPage(main, params, signal, go) {
   const boxOf = t => { const v = (t || "").split(",").map(Number); return v.length === 4 && v.every(x => Number.isFinite(x) && Math.abs(x) <= 180) && v[0] !== v[1] && v[2] !== v[3] ? v : null; };
   const sm = Number(params.get("sm"));
   const st = { r: whole("r"), f: whole("window"), all: !params.has("only"), x: angle("x", "phi"), y: angle("y", "psi"), box: boxOf(params.get("box")), offset: 0,
-    view: params.get("view") === "counts" ? "counts" : "density", sigma: Number.isInteger(sm) && sm >= 5 && sm <= 30 ? sm : 9,
+    view: params.get("view") === "counts" ? "counts" : "density", sigma: Number.isInteger(sm) && sm >= 5 && sm <= 30 ? sm : 9, dots: params.get("dots") !== "0",
     pin: whole("pin") == null ? null : { r: whole("pin"), f: whole("pinw"), all: whole("pinw") == null } };
   let res = null;                           // the results on screen: { q, body, frames, N, W, F, cache }
 
@@ -241,9 +241,11 @@ export async function searchPage(main, params, signal, go) {
   const kinds = [["density", "Density"], ["counts", "Counts"]].map(([k, t]) => h("button", { class: "toggle", onclick: () => { st.view = k; setView(); remember(); } }, t));
   const smoothValue = h("output", { class: "mono" }), smooth = h("input", { type: "range", min: 5, max: 30, value: st.sigma, oninput: () => { st.sigma = smooth.valueAsNumber; setView(); strip?.smooth(st.sigma); drawDetails(); remember(); } });
   const smoothBox = h("label", { class: "smooth" }, "Smoothing", smooth, smoothValue);
+  const dots = h("input", { type: "checkbox", onchange: () => { st.dots = dots.checked; setView(); remember(); } });
+  const dotsBox = h("label", { class: "check dots" }, dots, `Match dots, up to ${num(MAX_DOTS)}`);
   const area = h("button", { class: "toggle touch", "aria-pressed": "false", onclick: () => { const on = area.getAttribute("aria-pressed") !== "true"; area.setAttribute("aria-pressed", String(on)); plot.touchSelect(on); } }, "Select area");
   const pngOf = (p, s) => h("button", { class: "btn", onclick: async () => save(await p.png(`${who(s())}, ${s().all ? "all windows" : "window " + (s().f + 1)}`), `pdbmine_${res.q.seq[s().r]}${s().r + 1}_${st.x}_${st.y}_${st.view}.png`) }, "PNG");
-  const options = h("div", { class: "options" }, h("div", { class: "tools" }, axis("x"), axis("y")), smoothBox);
+  const options = h("div", { class: "options" }, h("div", { class: "tools" }, axis("x"), axis("y")), smoothBox, dotsBox);
   const fig = h("section", { class: "fig", "aria-label": "Plot" }, h("div", { class: "figtop" }, plotTitle, pinTools), h("div", { class: "plots" }, pinBox, h("div", { class: "one" }, name, plot.el)), figureError,
     h("div", { class: "axes" }, h("div", { class: "seg", role: "group", "aria-label": "View" }, kinds), area, pngOf(plot, () => st), disclosure("options", "Plot options", options, false)), options, selection);
   const drawTitle = () => { plotTitle.textContent = st.x === "phi" && st.y === "psi" ? "Ramachandran plot" : `${ANGLES[st.x]} and ${ANGLES[st.y]} plot`; };
@@ -280,6 +282,7 @@ export async function searchPage(main, params, signal, go) {
     if (st.y !== "psi") p.set("y", st.y);
     if (st.view !== "density") p.set("view", st.view);
     if (st.sigma !== 9) p.set("sm", st.sigma);
+    if (!st.dots) p.set("dots", 0);
     if (st.box) p.set("box", st.box.join(","));
     if (st.pin) { p.set("pin", st.pin.r + 1); if (!st.pin.all) p.set("pinw", st.pin.f + 1); }
     last = p.toString();
@@ -289,9 +292,16 @@ export async function searchPage(main, params, signal, go) {
   function setView() {
     kinds.forEach((b, k) => b.setAttribute("aria-pressed", String((k ? "counts" : "density") === st.view)));
     smoothValue.textContent = st.sigma + "°";
-    plot.view(st.view, st.sigma); pinned.view(st.view, st.sigma);
+    plot.view(st.view, st.sigma, st.dots); pinned.view(st.view, st.sigma, st.dots);
     smoothBox.classList.toggle("off", !plot.shaped);
     smooth.disabled = !plot.shaped;
+    drawDots();
+  }
+  function drawDots() {
+    const plots = pinBox.hidden ? [plot] : [plot, pinned];
+    dotsBox.classList.toggle("off", st.view !== "density");
+    dots.disabled = st.view !== "density" || !plots.some(p => p.canHide);
+    dots.checked = dots.disabled ? plots.some(p => p.dotted) : st.dots;
   }
 
   const shorten = t => t.length > 24 ? `${t.slice(0, 12)}…${t.slice(-6)}` : t;
@@ -352,7 +362,7 @@ export async function searchPage(main, params, signal, go) {
   };
   const axes = () => [ANGLES[st.x], ANGLES[st.y]];
   const label = s => `${axes()[0]} and ${axes()[1]} of ${who(s)}, `;
-  const paint = (p, s, d) => { p.view(st.view, st.sigma); p.set(d, axes(), label(s) + plural(d.with_angles, "match", "matches")); };
+  const paint = (p, s, d) => { p.view(st.view, st.sigma, st.dots); p.set(d, axes(), label(s) + plural(d.with_angles, "match", "matches")); };
   // The count is added where the counts under the picker are not this plot's
   const heading = (box, s, d, word = "", ...buttons) => replace(box, h("p", { class: "mono" }, `${word}${who(s)}, ${s.all ? "all windows" : "window " + (s.f + 1)}${d ? ", " + plural(d.matches, "match", "matches") : ""}`), buttons.length ? h("span", { class: "tools" }, buttons) : null);
   const pinButton = off => replace(pinTools, h("button", { class: "toggle", "data-key": "pin", disabled: off, "aria-pressed": String(!!isPinned()), "aria-label": `Pin to compare, ${who(st)}`, onclick: () => {
@@ -431,6 +441,7 @@ export async function searchPage(main, params, signal, go) {
       const d = await density(s, mine);
       if (mine.aborted) return;
       paint(pinned, s, d);
+      drawDots();
       heading(pinName, s, d, "", pngOf(pinned, () => s), h("button", { class: "btn", "data-key": "unpin", "aria-label": `Unpin ${who(s)}`, onclick: unpin }, "Unpin"));
     } catch (e) { if (!stopped(e)) pinned.clear(e.message); }
   }

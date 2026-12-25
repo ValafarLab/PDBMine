@@ -166,7 +166,7 @@ Each of the three starts with a 2px `--tx` rule, 12px above its heading; 32px se
 
 ## Motion
 
-One transition exists, and one animation, the download bar (see Download). The transition: the plot's drawing cross-fades from the old image to the new one in 150ms, linear, when the residue, window, angle pair, view or pinned/preview plot changes. It shows what changed. Smoothing, selection and hover redraw at once, without a fade.
+One transition exists, and one animation, the download bar (see Download). The transition: the plot's drawing cross-fades from the old image to the new one in 150ms, linear, when the residue, window, angle pair, view or pinned/preview plot changes. It shows what changed. Smoothing, match dots, selection and hover redraw at once, without a fade.
 
 - Build it with a second canvas holding the old image above the live one, with a class that sets `opacity` and `transition: opacity 150ms linear`; remove it on `transitionend`. No inline styles in HTML.
 - Under `prefers-reduced-motion: reduce`, do not create the second canvas; the new image replaces the old one at once. Add `@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }`.
@@ -364,19 +364,19 @@ One plot component draws the selected residue, the optional pinned residue and t
 
 **Title.** One serif 24/30 heading, "Ramachandran plot", with `Pin to compare` at its right (`aria-pressed`, named "Pin to compare, Gly 10"). For any other pair of angles it names them: "χ1 and χ2 plot". Under it each plot has one mono 13/16 line, "Gly 10, all windows" or "Gly 10, window 7". The matches count is added only for a preview or a pinned pair, where the tallies do not give it. A pinned plot has `PNG` and `Unpin` (named "Unpin Gly 10") on that line.
 
-**Toolbar**, below the plot or the pinned pair: `Density` and `Counts` as two toggle buttons, `Select area` (touch screens only), `PNG`, `Plot options`. **Plot options** opens the "x" and "y" selects (options from `options.angles`, defaults φ and ψ; title, readout and accessible name follow the choice) and "Smoothing", a range input, 5 to 30, step 1, default 9, followed by its value in mono, "9°". In the Counts view the smoothing control is hidden but its row keeps its height. If `with_angles` is lower than `matches`, add a "with both angles" count next to the matches count.
+**Toolbar**, below the plot or the pinned pair: `Density` and `Counts` as two toggle buttons, `Select area` (touch screens only), `PNG`, `Plot options`. **Plot options** opens the "x" and "y" selects (options from `options.angles`, defaults φ and ψ; title, readout and accessible name follow the choice) and "Smoothing", a range input, 5 to 30, step 1, default 9, followed by its value in mono, "9°". In the Counts view the smoothing control is hidden but its row keeps its height. Under it a checkbox, "Match dots, up to 5,000", on by default; in Counts it is hidden and its row keeps its height. It is disabled outside 30 to 5,000 matches, and then checked when dots are drawn. With a pinned pair it applies to both plots and is enabled if either is in that range. A preview follows it and does not change it. If `with_angles` is lower than `matches`, add a "with both angles" count next to the matches count.
 
 **Views.** Both views read the same data, and both work for every pair in `options.angles`, including ω and χ1 to χ4: every axis runs −180 to 180 and is periodic.
 
 #### Density (default)
 
-A kernel density estimate that wraps at ±180° on both axes, with the matches as dots on top.
+A kernel density estimate that wraps at ±180° on both axes, with the matches as dots on top unless turned off.
 
 - **Estimate:** Gaussian, standard deviation = the smoothing value in degrees, computed in the browser from counts the server sends with the 5° ones, wrapped on both axes, on a 180 x 180 grid (2° cells, `fine_counts`). Changing smoothing redraws at once from the same counts, with no request. This is `web/kde.js` (`smooth`, `levels`, `outline`).
 - **Regions:** three nested filled regions, each the smallest area holding 50%, 80% and 95% of the density. Fills `--r95` (outer), `--r80`, `--r50` (inner), drawn outer first. Each region is outlined 1.5px `--tx` along its contour, which gives every boundary at least 4.3:1. Contours that reach an edge continue on the opposite edge; no outline is drawn along the frame.
-- **Dots:** one per match with both angles, at its exact angles: 3px diameter, `--tx` fill, 1px white ring. Drawn when there are 5,000 or fewer; none above that. They come from the server as exact values (see API needs), not from the bins.
+- **Dots:** one per match with both angles, at its exact angles: 3px diameter, `--tx` fill, 1px white ring. Drawn when there are 5,000 or fewer and "Match dots" is checked; under 30, always. They come from the server as exact values (see API needs), not from the bins.
 - **Fewer than 30 matches with both angles:** dots only, no regions (the smoothing control is hidden as in Counts). Zero: the empty frame.
-- **Legend line** (13/16 mono, wraps): three 14px swatches, each with a 1px `--tx` border, labelled "50%", "80%", "95% of density" (the regions hold shares of the density, not of the matches); and, when dots are drawn, a dot swatch labelled "match".
+- **Legend line** (13/16 mono, wraps): three 14px swatches, each with a 1px `--tx` border, labelled "50%", "80%", "95% of density" (the regions hold shares of the density, not of the matches); and, when dots are drawn, a dot swatch labelled "match". It keeps its place, unseen, while the dots are turned off.
 - Guide lines at −90, 0 and 90 in `rgba(0,0,0,.18)`, drawn under the regions.
 
 #### Counts
@@ -389,7 +389,7 @@ The 5° squares: 72 x 72 bins, whole-pixel bins, drawn at `devicePixelRatio`. `c
 - Readout on hover, tap and keyboard, in both views, from the 5° bins: "φ 80 to 85, ψ 0 to 5: 32". The canvas is focusable; arrow keys move a 2px `--tx` cell outline (with white casing), starting at the densest bin; Shift+arrow moves 6 bins. The readout is `aria-live="polite"` for keyboard use only.
 - `role="img"` replaced by `role="application"` with `aria-roledescription="plot"` and a name carrying the data: "φ and ψ of Gly 10, 1,231 matches, density view, densest at φ 80 to 85, ψ 0 to 5". An `sr`-only description lists the keys: arrows move, Enter sets a selection corner, Escape clears.
 - `touch-action: pan-y` by default, so the plot never traps scrolling. With `Select area` on it is `none`.
-- **PNG matches the view.** Density: regions, outlines, dots and a legend row with the three swatches, plus "Smoothing 9°". Counts: bins and the color bar. Title, ticks and axis names as now. Hover marker, cursor and selection rectangle are not drawn. Each plot has its own `PNG`: in the main controls for one plot, in its title row for a pinned pair.
+- **PNG matches the view.** Density: regions, outlines, dots when shown and a legend row with the three swatches, plus "Smoothing 9°". Counts: bins and the color bar. Title, ticks and axis names as now. Hover marker, cursor and selection rectangle are not drawn. Each plot has its own `PNG`: in the main controls for one plot, in its title row for a pinned pair.
 - The cross-fade of Motion applies to both views and between them.
 
 #### Selecting an area
@@ -544,7 +544,7 @@ Each has a 2px `--tx` rule, a heading, at most two short sentences, and the figu
 
 - Plain HTML, CSS and JavaScript modules. No framework, no build step, no third-party requests. The query service serves the files. Strict CSP: no inline `<style>`, `style=""` attributes or inline scripts in HTML; styles set from JS properties (`el.style.setProperty`) are fine, and so is drawing on canvas.
 - **Path prefix:** the site runs under one such as `/PDBMine`, so every URL is relative (`web/app.js`, `v2/api/search`). Redirect the prefix without a slash to the one with it.
-- **Address:** one search page. The route and the whole query follow the `#`: `#/`, or any address without a sequence, is the start page; results are `#/?seq=…&w=7&r=10&window=6&box=…&pin=…`, plus `x`, `y`, `view=counts`, `sm=12` when they differ from φ, ψ, density and 9. `#/results?…` is accepted forever, and rewritten to `#/?…` with `replaceState`. Protein pages are `#/protein/1IRO?chain=A`. This part is never sent to the server. A PDB ID is not stored in the search address; it opens the protein page.
+- **Address:** one search page. The route and the whole query follow the `#`: `#/`, or any address without a sequence, is the start page; results are `#/?seq=…&w=7&r=10&window=6&box=…&pin=…`, plus `x`, `y`, `view=counts`, `sm=12`, `dots=0` when they differ from φ, ψ, density, 9 and dots shown. `#/results?…` is accepted forever, and rewritten to `#/?…` with `replaceState`. Protein pages are `#/protein/1IRO?chain=A`. This part is never sent to the server. A PDB ID is not stored in the search address; it opens the protein page.
 - **History:** a pushed entry for a search from the start page, for a new sequence (Enter, paste, drop, chosen file, or a typing pause that produces a different valid sequence), for a filter applied in a dialog or removed with `×`, and for opening a protein. Everything else replaces the current entry: window size, residue, window, mode, selection, pin, view, smoothing and angle pair. Back therefore does not step through slider values. After Back, restore the controls and the results from the address.
 - The wordmark goes to the start page, where it focuses the field. `Search` on the other pages goes to the last results, or to the start page if there are none.
 - **Requests:** one controller per kind of request (search, density, matches, preview, points); a newer one aborts the older. Cache `/density` and points responses in memory by residue, window and angles; pin, preview and the selected plot share the cache. Request only what is on screen: the server handles few heavy requests at once. Only one preview request at a time.

@@ -175,7 +175,9 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 28px; background: c
 .seg .toggle + .toggle { margin-left: -1px; }
 .smooth input { width: 110px !important; min-width: 0; flex: none; height: 34px; }
 .smooth output { width: 32px; font-size: 13px; }
-.smooth.off { visibility: hidden; }
+.smooth.off, .dots.off { visibility: hidden; }
+.dots { width: fit-content; min-height: 34px; font-size: 14px; }
+.dots:has(:disabled) { color: var(--mu); }
 .plot { display: grid; grid-template-columns: 44px var(--plot, auto); min-width: 0; }
 .frame { position: relative; border: 1px solid var(--bi); width: calc(var(--plot, 0px) + 2px); }
 .frame canvas { display: block; touch-action: pan-y; }
@@ -191,6 +193,7 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 28px; background: c
 .under { grid-column: 2; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; line-height: 16px; min-height: 16px; }
 .legend span { display: flex; align-items: center; gap: 6px; }
+.legend .gone { visibility: hidden; }
 .swatch { width: 14px; height: 14px; border: 1px solid var(--tx); forced-color-adjust: none; }
 .r50 { background: var(--r50); }
 .r80 { background: var(--r80); }
@@ -484,7 +487,7 @@ dialog form, dialog .sheet { display: flex; flex-direction: column; width: 100%;
   main { padding: 0 12px 40px; }
   .remove { width: 28px; height: 34px; line-height: 34px; }
   .plots { flex-direction: column; }
-  .btn, .toggle, select { min-height: 44px; }
+  .btn, .toggle, select, .dots { min-height: 44px; }
   .plot { grid-template-columns: 40px var(--plot, auto); }
   .big { overflow-wrap: normal; }
   .rows thead { display: none; }
