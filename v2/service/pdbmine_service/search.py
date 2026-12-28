@@ -1,0 +1,414 @@
+"""Fragment search over an opened index: find, filter, and read out matches."""
+import datetime as dt
+from collections import OrderedDict
+from dataclasses import dataclass, field, fields
+from threading import Lock
+
+import numpy as np
+
+from .index import (CLUSTER_LEVELS, DECODE, FLAG_MODIFIED, KEY_LEN, LETTER0, RESIDUE_ARRAYS, SS_CODES,
+                    UNULL16, encode)
+
+THREE_TO_ONE = {
+    "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "ASX": "B", "CYS": "C", "GLU": "E", "GLN": "Q", "GLX": "Z",
+    "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F", "PRO": "P", "SER": "S",
+    "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V",
+}
+ONE_TO_THREE = {v: k for k, v in THREE_TO_ONE.items()}
+MAX_ASA = {  # Tien et al. 2013, theoretical; the same table the builder uses
+    "A": 129.0, "R": 274.0, "N": 195.0, "D": 193.0, "C": 167.0, "Q": 225.0, "E": 223.0, "G": 104.0, "H": 224.0,
+    "I": 197.0, "L": 201.0, "K": 236.0, "M": 224.0, "F": 240.0, "P": 159.0, "S": 155.0, "T": 172.0, "W": 285.0,
+    "Y": 263.0, "V": 174.0,
+}
+ASA_BY_CODE = np.full(LETTER0 + 26, np.nan)
+for _aa, _v in MAX_ASA.items():
+    ASA_BY_CODE[ord(_aa) - ord("A") + LETTER0] = _v
+
+ANGLES = ("phi", "psi", "omega", "chi1", "chi2", "chi3", "chi4")
+CONFORMERS = ("first", "major", "all")
+FIRST, MAJOR = -1, -2            # conformation codes; >= 0 is an alternate label
+CHUNK = 200_000                  # matches read at a time
+
+
+class NotFound(LookupError):
+    pass
+
+
+class BadRequest(ValueError):
+    """A request the user can fix; the message is shown to them."""
+
+
+def parse_sequence(text, code_length=1):
+    """Query text -> list of one-letter codes. Unknown 3-letter codes become X, as in v1."""
+    s = "".join(text.split()).upper()
+    if not s:
+        raise BadRequest("the sequence is empty")
+    if not (s.isascii() and s.isalpha()):
+        raise BadRequest("the sequence may only contain letters")
+    if code_length == 1:
+        return s
+    if code_length != 3:
+        raise BadRequest("the amino acid code length must be 1 or 3")
+    if len(s) % 3:
+        raise BadRequest("the length of the residue chain does not match 3 character codes")
+    return "".join(THREE_TO_ONE.get(s[i:i + 3], "X") for i in range(0, len(s), 3))
+
+
+def _date(value, name):
+    if value is None:
+        return None
+    try:
+        d = dt.date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise BadRequest(f"{name} must be a date like 2022-05-01") from None
+    return d.year * 10000 + d.month * 100 + d.day
+
+
+@dataclass(frozen=True)
+class Filters:
+    """What to keep. Everything is optional; the default keeps all of the PDB."""
+    before: str | None = None                    # entries strictly before this date ...
+    date_field: str = "release"                  # ... by release (default) or deposition date
+    methods: tuple = ()                          # any of the experimental methods
+    max_resolution: float | None = None          # drops entries that have no resolution (e.g. NMR)
+    max_r_free: float | None = None              # drops entries that have no R-free
+    include_ids: tuple = ()
+    exclude_ids: tuple = ()
+    exclude_identity: int | None = None          # also drop every chain in the same cluster as an excluded entry
+    exclude_chains: tuple = ()                   # chain indices, from a target upload
+    taxonomy_ids: tuple = ()
+    uniprot: tuple = ()
+    nonredundant: int | None = None              # one chain per sequence cluster at this identity
+    models: str = "all"                          # all | first
+    conformers: str = "first"                    # first | major | all
+    max_bfactor: float | None = None
+    min_occupancy: float | None = None
+    exclude_modified: bool = False
+    ids_missing: tuple = field(default=(), compare=False)
+
+    def chain_part(self):
+        """The fields that decide which chains are kept."""
+        skip = {"models", "conformers", "max_bfactor", "min_occupancy", "exclude_modified", "nonredundant",
+                "ids_missing"}
+        return tuple((f.name, getattr(self, f.name)) for f in fields(self) if f.name not in skip)
+
+
+class Matches:
+    """Matching fragments: start position, conformation code, and the run (chain + model) of each."""
+
+    __slots__ = ("pos", "conf", "run")
+
+    def __init__(self, pos, conf, run):
+        self.pos, self.conf, self.run = pos, conf, run
+
+    def __len__(self):
+        return len(self.pos)
+
+    def __getitem__(self, s):
+        return Matches(self.pos[s], self.conf[s], self.run[s])
+
+
+class Searcher:
+    def __init__(self, index):
+        self.ix = index
+        a = self.a = index.a
+        self.run_first = np.zeros(len(a["run_chain"]), bool)
+        self.run_first[index.run_order[index.chain_runs[:-1][np.diff(index.chain_runs) > 0]]] = True
+        self.labels = np.unique(np.concatenate([a["alt_label"], a["first_label"]]))
+        self.alt_code = np.searchsorted(self.labels, a["alt_label"]).astype(np.int16)
+        self.first_code = np.searchsorted(self.labels, a["first_label"]).astype(np.int16)
+        self.alt_pos = a["alt_pos"].astype(np.int64)
+        # Alternates with a different residue type, where the sequence itself changes
+        self.het = np.flatnonzero(a["alt_aa"] != a["aa"][self.alt_pos])
+        self._chain_masks, self._lock = OrderedDict(), Lock()
+
+    # ------------------------------------------------------------ finding ---
+    def _prefix(self, rank, k):
+        p = int(self.a["sa"][rank])
+        s = self.a["aa"][p:p + k].tobytes()
+        for i, c in enumerate(s):
+            if c < LETTER0:
+                return s[:i]
+        return s
+
+    def _range(self, q):
+        """Ranks in `sa` whose sequence starts with q (at most KEY_LEN residues)."""
+        k, n = len(q), len(self.a["sa"])
+        lo, hi = 0, n
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self._prefix(mid, k) < q:
+                lo = mid + 1
+            else:
+                hi = mid
+        start, hi = lo, n
+        step = 1
+        while lo + step < n and self._prefix(lo + step, k) == q:   # gallop: ranges are short
+            step *= 2
+        hi = min(n, lo + step)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self._prefix(mid, k) == q:
+                lo = mid + 1
+            else:
+                hi = mid
+        return start, lo
+
+    def count_unfiltered(self, seq):
+        lo, hi = self._range(encode(seq[:KEY_LEN]).tobytes())
+        return hi - lo
+
+    def _positions(self, codes):
+        lo, hi = self._range(codes[:KEY_LEN].tobytes())
+        p = np.sort(self.a["sa"][lo:hi]).astype(np.int64)
+        for k in range(KEY_LEN, len(codes)):
+            p = p[p + k < self.ix.n]
+            p = p[self.a["aa"][p + k] == codes[k]]
+        return p
+
+    def _alternates_in(self, pos, w):
+        """(match number, alternate row) for every alternate residue inside each window."""
+        lo = np.searchsorted(self.alt_pos, pos)
+        n = np.searchsorted(self.alt_pos, pos + w) - lo
+        m = np.repeat(np.arange(len(pos)), n)
+        row = np.arange(len(m)) - np.repeat(np.cumsum(n) - n, n) + np.repeat(lo, n)
+        return m, row
+
+    def _het_starts(self, codes, rows):
+        """Window starts that match only because of an alternate of another residue type."""
+        out_p, out_r = [], []
+        aa, pos = self.a["alt_aa"][rows], self.alt_pos[rows]
+        for j, c in enumerate(codes):
+            hit = aa == c
+            out_p.append(pos[hit] - j)
+            out_r.append(rows[hit])
+        p, r = np.concatenate(out_p), np.concatenate(out_r)
+        ok = (p >= 0) & (p + len(codes) <= self.ix.n)
+        return p[ok], r[ok]
+
+    def find(self, seq, flt=Filters()):
+        """All matches of `seq` that pass the filters, in database order."""
+        codes = encode(seq)
+        w = len(codes)
+        pos = self._positions(codes)
+        if flt.conformers == "first":
+            conf = np.full(len(pos), FIRST, np.int16)
+        elif flt.conformers == "major":
+            p2, _ = self._het_starts(codes, self.het[self.a["alt_major"][self.het]])
+            pos = np.union1d(pos, p2)
+            conf = np.full(len(pos), MAJOR, np.int16)
+            pos, conf = self._verify(pos, conf, codes)
+        elif flt.conformers == "all":
+            m, row = self._alternates_in(pos, w)
+            p2, r2 = self._het_starts(codes, self.het)
+            pairs = np.unique(np.stack([np.concatenate([pos[m], p2]),
+                                        np.concatenate([self.alt_code[row], self.alt_code[r2]])]), axis=1)
+            ap, ac = self._verify(pairs[0], pairs[1].astype(np.int16), codes)
+            allp = np.concatenate([pos, ap])
+            conf = np.concatenate([np.full(len(pos), FIRST, np.int16), ac])
+            order = np.lexsort((conf, allp))
+            pos, conf = allp[order], conf[order]
+        else:
+            raise BadRequest(f"conformers must be one of {', '.join(CONFORMERS)}")
+        run = np.searchsorted(self.a["run_start"], pos, "right") - 1
+        return self._filter(Matches(pos, conf, run), w, flt)
+
+    def _verify(self, pos, conf, codes):
+        m = Matches(pos, conf, pos)      # runs are not known yet and not needed
+        ok = np.concatenate([(self.read("aa", m[i:i + CHUNK], len(codes)) == codes).all(axis=1)
+                             for i in range(0, len(pos), CHUNK)] or [np.zeros(0, bool)])
+        return pos[ok], conf[ok]
+
+    # ---------------------------------------------------------- filtering ---
+    def chain_mask(self, flt):
+        """Chains kept by the entry- and chain-level filters."""
+        key = flt.chain_part()
+        with self._lock:
+            if key in self._chain_masks:
+                self._chain_masks.move_to_end(key)
+                return self._chain_masks[key]
+        a, ix = self.a, self.ix
+        e = np.ones(len(a["entry_id"]), bool)
+        cut = _date(flt.before, "before")
+        if cut is not None:
+            if flt.date_field not in ("release", "deposition"):
+                raise BadRequest("date_field must be release or deposition")
+            d = a["entry_released" if flt.date_field == "release" else "entry_deposited"]
+            e &= (d > 0) & (d < cut)      # no date: cannot show it is early enough
+        if flt.methods:
+            known = {m.upper(): i for i, m in enumerate(ix.names["method"])}
+            bad = [m for m in flt.methods if m.upper() not in known]
+            if bad:
+                raise BadRequest(f"unknown method {bad[0]!r}")
+            e &= np.isin(a["entry_method"], [known[m.upper()] for m in flt.methods])
+        for value, name in ((flt.max_resolution, "entry_resolution"), (flt.max_r_free, "entry_r_free")):
+            if value is not None:
+                e &= a[name] <= np.float32(value)      # NaN compares false
+        if flt.include_ids:
+            keep = np.zeros(len(e), bool)
+            keep[self.entry_numbers(flt.include_ids)] = True
+            e &= keep
+        ent = a["chain_entry"]
+        mask = e[ent]
+        out = np.zeros(len(e), bool)
+        out[self.entry_numbers(flt.exclude_ids)] = True
+        drop = out[ent]
+        drop[np.asarray(flt.exclude_chains, np.int64)] = True
+        if flt.exclude_identity is not None:
+            cl = self.clusters(flt.exclude_identity)
+            hit = np.unique(cl[drop])
+            drop |= np.isin(cl, hit[hit >= 0])
+        mask &= ~drop
+        for values, name in ((flt.taxonomy_ids, "taxonomy_id"), (flt.uniprot, "uniprot")):
+            if values:
+                want = {str(v).upper() for v in values}
+                codes = [i for i, v in enumerate(ix.names[name]) if v and v.upper() in want]
+                mask &= np.isin(a["chain_" + name], codes)
+        with self._lock:
+            self._chain_masks[key] = mask
+            while len(self._chain_masks) > 32:
+                self._chain_masks.popitem(last=False)
+        return mask
+
+    def clusters(self, level):
+        if level not in CLUSTER_LEVELS:
+            raise BadRequest(f"identity must be one of {', '.join(map(str, CLUSTER_LEVELS))}")
+        return self.a[f"chain_cluster{level}"]
+
+    def entry_numbers(self, ids):
+        found = (self.ix.entry_lookup.get(str(i).strip().upper()) for i in ids)
+        return np.array([i for i in found if i is not None], np.int64)
+
+    def _filter(self, m, w, flt):
+        a = self.a
+        if flt.models not in ("all", "first"):
+            raise BadRequest("models must be all or first")
+        if flt.nonredundant is not None:
+            self.clusters(flt.nonredundant)
+        keep = self.chain_mask(flt)[a["run_chain"][m.run]]
+        if flt.models == "first":
+            keep &= self.run_first[m.run]
+        m = m[keep]
+        if flt.max_bfactor is not None or flt.min_occupancy is not None or flt.exclude_modified:
+            ok = np.ones(len(m), bool)
+            for i in range(0, len(m), CHUNK):
+                part, k = m[i:i + CHUNK], ok[i:i + CHUNK]
+                if flt.max_bfactor is not None:
+                    k &= (self.read("bfactor", part, w) <= flt.max_bfactor).all(axis=1)
+                if flt.min_occupancy is not None:
+                    v = self.read("occupancy", part, w)
+                    k &= ((v != UNULL16) & (v >= round(flt.min_occupancy * 10000))).all(axis=1)
+                if flt.exclude_modified:
+                    k &= ((self.read("flags", part, w) & FLAG_MODIFIED) == 0).all(axis=1)
+            m = m[ok]
+        if flt.nonredundant is not None and len(m):
+            m = self._one_per_cluster(m, flt.nonredundant)
+        return m
+
+    def _one_per_cluster(self, m, level):
+        """Keep the best-resolved chain of each cluster among the matches (its first matching model)."""
+        a = self.a
+        runs = np.unique(m.run)
+        chain = a["run_chain"][runs]
+        cl = a[f"chain_cluster{level}"][chain].astype(np.int64)
+        cl = np.where(cl < 0, -1 - chain.astype(np.int64), cl)      # not in any cluster: stands alone
+        res = np.nan_to_num(a["entry_resolution"][a["chain_entry"][chain]], nan=np.inf)
+        order = np.lexsort((runs, res, cl))
+        lead = np.ones(len(order), bool)
+        lead[1:] = cl[order][1:] != cl[order][:-1]
+        return m[np.isin(m.run, runs[order[lead]])]
+
+    # ------------------------------------------------------------ reading ---
+    def read(self, name, m, w):
+        """Raw values of one per-residue array for each match: shape (matches, w)."""
+        idx = m.pos[:, None] + np.arange(w)
+        out = self.a[name][idx]
+        if len(m) and (m.conf != FIRST).any():
+            i, row = self._alternates_in(m.pos, w)
+            use = np.where(m.conf[i] == MAJOR, self.a["alt_major"][row], self.alt_code[row] == m.conf[i])
+            i, row = i[use], row[use]
+            out[i, self.alt_pos[row] - m.pos[i]] = self.a["alt_" + name][row]
+        return out
+
+    def values(self, name, m, w):
+        """The same as floats in natural units, NaN where undefined."""
+        raw = self.read(name, m, w)
+        _, scale, null = RESIDUE_ARRAYS[name]
+        if raw.dtype == np.float32:
+            return raw.astype(np.float64)
+        v = raw / scale
+        v[raw == null] = np.nan
+        return v
+
+    def rsa(self, m, w):
+        return self.values("acc", m, w) / ASA_BY_CODE[self.read("aa", m, w)]
+
+    def numbering(self, m, w):
+        """(sequence position, author number, insertion code), each (matches, w)."""
+        p = (m.pos[:, None] + np.arange(w)).ravel()
+        out = []
+        for kind in ("label", "auth"):
+            at = np.searchsorted(self.a[kind + "run_pos"], p, "right") - 1
+            out.append((self.a[kind + "run_val"][at] + (p - self.a[kind + "run_pos"][at])).reshape(-1, w))
+        return out[0], out[1], self.a["authrun_ins"][at].astype("U1").reshape(-1, w)
+
+    def conformations(self, m, w):
+        """Per residue: altloc label in use ('' where there is only one) and its occupancy."""
+        lab = np.zeros((len(m), w), "S4")
+        occ = np.full((len(m), w), np.nan)
+        p = (m.pos[:, None] + np.arange(w)).ravel()
+        if len(self.a["first_pos"]):
+            at = np.minimum(np.searchsorted(self.a["first_pos"], p), len(self.a["first_pos"]) - 1)
+            hit = self.a["first_pos"][at] == p
+            lab.ravel()[hit] = self.a["first_label"][at[hit]]
+            occ.ravel()[hit] = self.a["first_cocc"][at[hit]] / 10000
+        i, row = self._alternates_in(m.pos, w)
+        use = np.where(m.conf[i] == MAJOR, self.a["alt_major"][row], self.alt_code[row] == m.conf[i])
+        i, row = i[use], row[use]
+        lab[i, self.alt_pos[row] - m.pos[i]] = self.a["alt_label"][row]
+        occ[i, self.alt_pos[row] - m.pos[i]] = self.a["alt_cocc"][row] / 10000
+        return lab.astype("U4"), occ
+
+    def resnames(self, m, w):
+        aa = DECODE[self.read("aa", m, w)]
+        out = np.vectorize(lambda c: ONE_TO_THREE.get(c, "UNK"), otypes=["U5"])(aa) if len(m) else aa
+        p = (m.pos[:, None] + np.arange(w)).ravel()
+        if len(self.a["mod_pos"]):
+            at = np.minimum(np.searchsorted(self.a["mod_pos"], p), len(self.a["mod_pos"]) - 1)
+            hit = self.a["mod_pos"][at] == p
+            out.ravel()[hit] = self.a["mod_resname"][at[hit]].astype("U5")
+        i, row = self._alternates_in(m.pos, w)
+        use = np.where(m.conf[i] == MAJOR, self.a["alt_major"][row], self.alt_code[row] == m.conf[i])
+        i, row = i[use], row[use]
+        out[i, self.alt_pos[row] - m.pos[i]] = self.a["alt_resname"][row].astype("U5")
+        return out
+
+    def counts(self, m):
+        chains = np.unique(self.a["run_chain"][m.run])
+        return {"matches": len(m), "chains": len(chains), "entries": len(np.unique(self.a["chain_entry"][chains]))}
+
+    def ss_counts(self, m, w):
+        """Secondary structure composition at each position of the fragment."""
+        n = np.zeros((w, len(SS_CODES)), np.int64)
+        for i in range(0, len(m), CHUNK):
+            ss = self.read("ss", m[i:i + CHUNK], w)
+            for j in range(w):
+                n[j] += np.bincount(ss[:, j], minlength=len(SS_CODES))
+        return n
+
+    def density(self, m, offset, x="phi", y="psi", bins=72):
+        """Counts of (x, y) angle pairs at one position of the fragment. Row = y bin, column = x bin."""
+        if x not in ANGLES or y not in ANGLES:
+            raise BadRequest(f"angles must be among {', '.join(ANGLES)}")
+        if not (4 <= bins <= 360 and 360 % bins == 0):
+            raise BadRequest("bins must divide 360 and be between 4 and 360")
+        size = 36000 // bins
+        h = np.zeros(bins * bins, np.int64)
+        for i in range(0, len(m), CHUNK):
+            part = m[i:i + CHUNK]
+            at = Matches(part.pos + offset, part.conf, part.run)
+            vx, vy = (self.read(k, at, 1)[:, 0].astype(np.int64) for k in (x, y))
+            ok = (vx > -32768) & (vy > -32768)
+            bx, by = (((v[ok] + 18000) % 36000) // size for v in (vx, vy))     # +180 and -180 are one angle
+            h += np.bincount(by * bins + bx, minlength=bins * bins)
+        return h.reshape(bins, bins)

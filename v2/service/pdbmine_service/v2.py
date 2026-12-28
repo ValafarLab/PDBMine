@@ -1,0 +1,419 @@
+"""The v2 API: every field, with filters. Nothing here keeps state except uploaded target lists."""
+import os
+import tempfile
+import time
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.csv as pacsv
+import pyarrow.parquet as pq
+from fastapi import APIRouter
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
+
+from .index import CLUSTER_LEVELS, DECODE, GAP, LETTER0, SS_CODES
+from .search import ANGLES, CONFORMERS, FIRST, MAJOR, BadRequest, Filters, Matches, NotFound, parse_sequence
+from .targets import Targets
+
+NUMERIC = (*ANGLES, "acc", "bfactor", "occupancy")
+DECIMALS = {**{k: 2 for k in ANGLES}, "acc": 1, "bfactor": 2, "occupancy": 4}
+MAX_IDS = 20_000
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FilterModel(Strict):
+    before: str | None = Field(None, description="Keep entries strictly before this date (YYYY-MM-DD)")
+    date_field: str = Field("release", description="release or deposition")
+    methods: list[str] = []
+    max_resolution: float | None = None
+    max_r_free: float | None = None
+    include_ids: list[str] = Field([], max_length=MAX_IDS)
+    exclude_ids: list[str] = Field([], max_length=MAX_IDS)
+    exclude_identity: int | None = Field(None, description="Also drop chains sharing a sequence cluster at this "
+                                                           "percent identity with anything excluded")
+    exclude_targets: str | None = Field(None, description="id returned by /targets")
+    taxonomy_ids: list[str] = Field([], max_length=1000)
+    uniprot: list[str] = Field([], max_length=1000)
+    nonredundant: int | None = Field(None, description="Keep one chain per sequence cluster at this identity")
+    models: str = Field("all", description="all or first")
+    conformers: str = Field("first", description="first, major or all")
+    max_bfactor: float | None = None
+    min_occupancy: float | None = None
+    exclude_modified: bool = False
+
+
+class Query(Strict):
+    sequence: str
+    code_length: int = 1
+    window: int = 7
+    filters: FilterModel = FilterModel()
+
+
+class FrameQuery(Query):
+    frame: int = Field(0, ge=0, description="Which window of the sequence, counted from 0")
+
+
+class MatchQuery(FrameQuery):
+    offset: int = Field(0, ge=0)
+    limit: int = Field(50, ge=1, le=1000)
+
+
+class DensityQuery(Query):
+    residue: int = Field(ge=0, description="Residue of the sequence, counted from 0")
+    frame: int | None = Field(None, ge=0, description="One window; left out, all windows covering the residue")
+    x: str = "phi"
+    y: str = "psi"
+    bins: int = 72
+
+
+class ExportQuery(Query):
+    frame: int | None = Field(None, ge=0, description="One window; left out, all of them")
+    format: str = "csv"
+
+
+class TargetUpload(Strict):
+    fasta: str
+    identity: int = 30
+    coverage: float = 0.5
+
+
+def _clean(v, digits):
+    return [None if x != x else round(x, digits) for x in v]
+
+
+class Reader:
+    """Turns matches into the records the API returns."""
+
+    def __init__(self, s):
+        self.s, self.a, self.ix = s, s.a, s.ix
+
+    def conformation(self, code):
+        return {FIRST: "first", MAJOR: "major"}.get(code) or self.s.labels[code].decode()
+
+    def entry(self, e):
+        a, n = self.a, self.ix.names
+
+        def day(v):
+            v = int(v)
+            return f"{v // 10000}-{v // 100 % 100:02d}-{v % 100:02d}" if v else None
+
+        def num(v, d):
+            return None if np.isnan(v) else round(float(v), d)
+        return {"entry": str(self.ix.entry_ids[e]), "method": n["method"][a["entry_method"][e]] or None,
+                "resolution": num(a["entry_resolution"][e], 2), "r_free": num(a["entry_r_free"][e], 4),
+                "released": day(a["entry_released"][e]), "deposited": day(a["entry_deposited"][e])}
+
+    def chain(self, c):
+        a, n = self.a, self.ix.names
+        return {"chain": a["chain_auth"][c].decode(), "label_chain": a["chain_label"][c].decode(),
+                "organism": n["organism"][a["chain_organism"][c]] or None,
+                "taxonomy_id": n["taxonomy_id"][a["chain_taxonomy_id"][c]] or None,
+                "uniprot": n["uniprot"][a["chain_uniprot"][c]] or None}
+
+    def residues(self, m, w):
+        """Per match: {field: [value per residue]}."""
+        s = self.s
+        seq, auth, ins = s.numbering(m, w)
+        conf, cocc = s.conformations(m, w)
+        ss = np.array([None, *SS_CODES[1:]], object)[s.read("ss", m, w)]
+        cols = {"aa": DECODE[s.read("aa", m, w)], "name": s.resnames(m, w), "seq_position": seq,
+                "author_number": auth, "insertion_code": ins, "altloc": conf, "ss": ss}
+        nums = {k: s.values(k, m, w) for k in NUMERIC}
+        rsa = s.rsa(m, w)
+        out = []
+        for i in range(len(m)):
+            d = {k: v[i].tolist() for k, v in cols.items()}
+            for k in ("insertion_code", "altloc"):
+                d[k] = [x or None for x in d[k]]
+            for k, v in nums.items():
+                d[k] = _clean(v[i].tolist(), DECIMALS[k])
+            d["rsa"] = _clean(rsa[i].tolist(), 3)
+            d["conformation_occupancy"] = _clean(cocc[i].tolist(), 4)
+            out.append(d)
+        return out
+
+    def residues_flat(self, m):
+        """The same for single residues: {field: [value per residue]}."""
+        rows = self.residues(m, 1)
+        return {k: [r[k][0] for r in rows] for k in rows[0]} if rows else {}
+
+    def matches(self, m, w):
+        out = []
+        for i, res in enumerate(self.residues(m, w)):
+            c = self.a["run_chain"][m.run[i]]
+            out.append({**self.entry(self.a["chain_entry"][c]), **self.chain(c),
+                        "model": int(self.a["run_model"][m.run[i]]), "conformation": self.conformation(int(m.conf[i])),
+                        "residues": res})
+        return out
+
+    def table(self, m, w, frame, first):
+        """One row per residue of each match, for downloads."""
+        s, a, n = self.s, self.a, len(m)
+        chain = a["run_chain"][m.run]
+        ent = a["chain_entry"][chain]
+
+        def rep(v):
+            return np.repeat(v, w)
+
+        def pick(values, codes):
+            return pa.DictionaryArray.from_arrays(pa.array(codes.astype(np.int32)), pa.array(values)).cast(pa.string())
+
+        def num(v, d, t=pa.float32()):
+            v = np.round(v.ravel(), d)
+            return pa.array(v, pa.float64(), mask=np.isnan(v)).cast(t)
+
+        def text(v):
+            v = v.ravel()
+            return pa.array(v.tolist(), pa.string(), mask=v == "")
+        seq, auth, ins = s.numbering(m, w)
+        conf, cocc = s.conformations(m, w)
+        cols = {
+            "window": pa.array(np.full(n * w, frame, np.int32)),
+            "query_position": pa.array(np.tile(np.arange(first, first + w, dtype=np.int32), n)),
+            "match": None,
+            "entry": pa.array(rep(self.ix.entry_ids[ent]).tolist(), pa.string()),
+            "chain": pa.array(rep(a["chain_auth"][chain]).astype("U").tolist(), pa.string()),
+            "label_chain": pa.array(rep(a["chain_label"][chain]).astype("U").tolist(), pa.string()),
+            "model": pa.array(rep(a["run_model"][m.run])),
+            "conformation": pa.array(rep(np.array([self.conformation(int(c)) for c in m.conf], object)).tolist(),
+                                     pa.string()),
+            "seq_position": pa.array(seq.ravel()), "author_number": pa.array(auth.ravel()),
+            "insertion_code": text(ins), "altloc": text(conf),
+            "residue": text(s.resnames(m, w)), "aa": text(DECODE[s.read("aa", m, w)]),
+        }
+        cols.update({k: num(s.values(k, m, w), DECIMALS[k]) for k in ANGLES})
+        cols["ss"] = pick([None, *SS_CODES[1:]], s.read("ss", m, w).ravel())
+        cols["acc"] = num(s.values("acc", m, w), 1)
+        cols["rsa"] = num(s.rsa(m, w), 3)
+        cols["bfactor"], cols["occupancy"] = num(s.values("bfactor", m, w), 2), num(s.values("occupancy", m, w), 4)
+        cols["conformation_occupancy"] = num(cocc, 4)
+        for k, d in (("resolution", 2), ("r_free", 4)):
+            cols[k] = num(rep(a["entry_" + k][ent]).astype(np.float64), d)
+        cols["method"] = pick([x or None for x in self.ix.names["method"]], rep(a["entry_method"][ent]))
+        for k, src in (("released", "entry_released"), ("deposited", "entry_deposited")):
+            v = rep(a[src][ent])
+            cols[k] = pa.array([f"{x // 10000}-{x // 100 % 100:02d}-{x % 100:02d}" if x else None for x in v.tolist()],
+                               pa.string())
+        for k in ("organism", "uniprot"):
+            cols[k] = pick([x or None for x in self.ix.names[k]], rep(a["chain_" + k][chain]))
+        return cols
+
+
+def router(state):
+    r = APIRouter(prefix="/v2/api", tags=["v2"])
+    cfg, targets = state.cfg, Targets(state)
+
+    def prepare(q):
+        s = state.get()
+        seq = parse_sequence(q.sequence, q.code_length)
+        if len(seq) > cfg.max_sequence:
+            raise BadRequest(f"the sequence can have at most {cfg.max_sequence} residues")
+        if not 1 <= q.window <= cfg.max_window:
+            raise BadRequest(f"the window must be between 1 and {cfg.max_window}")
+        if q.window > len(seq):
+            raise BadRequest("the window is longer than the sequence")
+        f = q.filters.model_dump()
+        uid = f.pop("exclude_targets")
+        chains = tuple(targets.load(uid)[1].tolist()) if uid else ()
+        flt = Filters(**{k: tuple(v) if isinstance(v, list) else v for k, v in f.items()}, exclude_chains=chains)
+        s.chain_mask(flt)                       # reports a bad filter before any searching
+        return s, [seq[i:i + q.window] for i in range(len(seq) - q.window + 1)], flt
+
+    def frame_of(frames, i):
+        if i >= len(frames):
+            raise BadRequest(f"there are {len(frames)} windows, counted from 0")
+        return frames[i]
+
+    def check_size(s, frames):
+        n = sum(s.count_unfiltered(f) for f in set(frames))
+        if n > cfg.max_scan:
+            raise BadRequest(f"this would read {n:,} fragments; use a longer window")
+
+    @r.get("/info")
+    def info():
+        s = state.get()
+        i, a = s.ix.info, s.a
+        return {"release": s.ix.release, "built": i.get("built_utc"), "latest_release_date": i.get("latest_release_date"),
+                "entries": len(a["entry_id"]), "chains": len(a["chain_entry"]), "chain_models": len(a["run_chain"]),
+                "residues": s.ix.meta["n_residues"], "alternate_conformations": len(s.alt_pos),
+                "versions": {**(i.get("versions_t1") or {}), **(i.get("versions_t2") or {})},
+                "options": {"methods": sorted(m for m in s.ix.names["method"] if m), "conformers": list(CONFORMERS),
+                            "models": ["all", "first"], "date_fields": ["release", "deposition"],
+                            "identity_levels": list(CLUSTER_LEVELS), "angles": list(ANGLES),
+                            "export_formats": ["csv", "parquet"], "target_search": targets.available()},
+                "limits": {"sequence": cfg.max_sequence, "window": cfg.max_window,
+                           "export_rows": cfg.max_export_rows, "body_bytes": cfg.max_body}}
+
+    @r.post("/search")
+    def search(q: Query):
+        """How often each window of the sequence occurs."""
+        t = time.perf_counter()
+        s, frames, flt = prepare(q)
+        with state.slot():
+            check_size(s, frames)
+            seen = {f: s.counts(s.find(f, flt)) for f in dict.fromkeys(frames)}
+        return {"release": s.ix.release, "window": q.window,
+                "frames": [{"frame": i, "sequence": f, **seen[f]} for i, f in enumerate(frames)],
+                "seconds": round(time.perf_counter() - t, 3)}
+
+    @r.post("/matches")
+    def matches(q: MatchQuery):
+        """The matches of one window, a page at a time."""
+        s, frames, flt = prepare(q)
+        frag = frame_of(frames, q.frame)
+        with state.slot():
+            check_size(s, [frag])
+            m = s.find(frag, flt)
+            page = Reader(s).matches(m[q.offset:q.offset + q.limit], len(frag))
+        return {"release": s.ix.release, "frame": q.frame, "sequence": frag, "total": len(m), "offset": q.offset,
+                "matches": page}
+
+    @r.post("/density")
+    def density(q: DensityQuery):
+        """Angle distribution and secondary structure at one residue of the sequence."""
+        s, frames, flt = prepare(q)
+        w, n_res = q.window, len(frames) + q.window - 1
+        if q.residue >= n_res:
+            raise BadRequest(f"the sequence has {n_res} residues, counted from 0")
+        if q.frame is None:
+            use = range(max(0, q.residue - w + 1), min(len(frames), q.residue + 1))
+        else:
+            frame_of(frames, q.frame)
+            if not 0 <= q.residue - q.frame < w:
+                raise BadRequest("that window does not contain the residue")
+            use = [q.frame]
+        with state.slot():
+            check_size(s, [frames[i] for i in use])
+            total, ss, n = 0, 0, 0
+            for i in use:
+                m, off = s.find(frames[i], flt), q.residue - i
+                total = total + s.density(m, off, q.x, q.y, q.bins)
+                ss = ss + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
+                n += len(m)
+        return {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n,
+                "x": q.x, "y": q.y, "bins": q.bins, "with_angles": int(total.sum()), "counts": total.tolist(),
+                "ss": {c: int(k) for c, k in zip(SS_CODES[1:], ss[1:]) if k}, "ss_missing": int(ss[0])}
+
+    @r.post("/export")
+    def export(q: ExportQuery):
+        """All matches with every field, one row per residue."""
+        s, frames, flt = prepare(q)
+        if q.format not in ("csv", "parquet"):
+            raise BadRequest("format must be csv or parquet")
+        use = range(len(frames)) if q.frame is None else [q.frame]
+        if q.frame is not None:
+            frame_of(frames, q.frame)
+        w, reader, rows = q.window, Reader(s), 0
+        fd, path = tempfile.mkstemp(prefix="export_", suffix="." + q.format, dir=cfg.results)
+        os.close(fd)
+        try:
+            with state.slot():
+                check_size(s, [frames[i] for i in use])
+                writer = None
+                for i in use:
+                    m = s.find(frames[i], flt)
+                    rows += len(m) * w
+                    if rows > cfg.max_export_rows:
+                        raise BadRequest(f"more than {cfg.max_export_rows:,} rows; add filters, use a longer window, "
+                                         "or export one window at a time")
+                    for at in range(0, max(len(m), 1), 20_000):
+                        part = m[at:at + 20_000]
+                        cols = reader.table(part, w, i, i)
+                        cols["match"] = pa.array(np.repeat(np.arange(at, at + len(part), dtype=np.int32), w))
+                        t = pa.table(cols)
+                        if writer is None:
+                            writer = pacsv.CSVWriter(path, t.schema) if q.format == "csv" else \
+                                pq.ParquetWriter(path, t.schema, compression="zstd")
+                        writer.write_table(t)
+                writer.close()
+        except BaseException:
+            os.remove(path)
+            raise
+        media = "text/csv" if q.format == "csv" else "application/vnd.apache.parquet"
+        return FileResponse(path, media_type=media, filename=f"pdbmine_{s.ix.release}_w{w}.{q.format}",
+                            background=BackgroundTask(os.remove, path))
+
+    @r.post("/targets")
+    def upload_targets(q: TargetUpload):
+        """Find all PDB chains similar to the uploaded sequences; pass the id as exclude_targets."""
+        uid = targets.search(q.fasta, q.identity, q.coverage)
+        return target_result(uid)
+
+    @r.get("/targets/{uid}")
+    def target_result(uid: str):
+        res, chains = targets.load(uid)
+        s = state.get()
+        a = s.a
+        order = np.argsort(a["chain_seq"], kind="stable")
+        by_seq = a["chain_seq"][order]
+        out = []
+        for t in res["targets"]:
+            best = {}
+            for seq, ident in t["hits"]:
+                for c in order[np.searchsorted(by_seq, seq):np.searchsorted(by_seq, seq, "right")]:
+                    e = str(s.ix.entry_ids[a["chain_entry"][c]])
+                    best[e] = max(best.get(e, 0), ident)
+            top = sorted(best.items(), key=lambda x: (-x[1], x[0]))
+            out.append({"name": t["name"], "length": t["length"], "entries": len(best),
+                        "closest": [{"entry": e, "identity": i} for e, i in top[:20]]})
+        return {"id": uid, "release": res["release"], "identity": res["identity"], "coverage": res["coverage"],
+                "excluded_chains": len(chains), "excluded_entries": len(np.unique(a["chain_entry"][chains])),
+                "targets": out}
+
+    @r.get("/protein/{pdb_id}")
+    def protein(pdb_id: str, chain: str | None = None, conformers: str = "first", models: str = "first",
+                coordinates: bool = False):
+        """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position."""
+        s = state.get()
+        a, rd = s.a, Reader(s)
+        e = s.ix.entry_lookup.get(pdb_id.upper())
+        if e is None:
+            raise NotFound(f"{pdb_id.upper()} is not in this release")
+        if conformers not in CONFORMERS or models not in ("all", "first"):
+            raise BadRequest("conformers must be first, major or all; models must be all or first")
+        lo, hi = np.searchsorted(a["chain_entry"], [e, e + 1])
+        out, size = [], 0
+        for c in range(lo, hi):
+            if chain is not None and chain not in (a["chain_auth"][c].decode(), a["chain_label"][c].decode()):
+                continue
+            runs = s.ix.run_order[s.ix.chain_runs[c]:s.ix.chain_runs[c + 1]]
+            for run in runs[:1] if models == "first" else runs:
+                start, n = int(a["run_start"][run]), int(a["run_len"][run])
+                size += n
+                if size > 400_000:
+                    raise BadRequest("this entry is too large to return whole; ask for one chain")
+                pos = np.arange(start, start + n)
+                pos = pos[a["aa"][pos] >= LETTER0]
+                conf = np.full(len(pos), MAJOR if conformers == "major" else FIRST, np.int16)
+                if conformers == "all":
+                    i, j = np.searchsorted(s.alt_pos, [start, start + n])
+                    pos, conf = np.append(pos, s.alt_pos[i:j]), np.append(conf, s.alt_code[i:j])
+                    order = np.lexsort((conf, pos))
+                    pos, conf = pos[order], conf[order]
+                m = Matches(pos, conf, np.full(len(pos), run))
+                cols = rd.residues_flat(m)
+                if coordinates:
+                    cols.update(coords(s, pdb_id.upper(), a["chain_label"][c].decode(), int(a["run_model"][run]),
+                                       cols["seq_position"], cols["altloc"]))
+                out.append({**rd.chain(c), "model": int(a["run_model"][run]),
+                            "gaps": int((a["aa"][start:start + n] == GAP).sum()), "residues": cols})
+        return {"release": s.ix.release, **rd.entry(e), "models": int(a["entry_models"][e]), "chains": out}
+
+    def coords(s, pdb_id, asym, model, seq, altloc):
+        mid = (pdb_id[1:3] if len(pdb_id) == 4 else pdb_id[-3:-1]).lower()
+        path = os.path.join(cfg.releases, s.ix.release, "residues", mid + ".parquet")
+        if not os.path.exists(path):
+            raise BadRequest("coordinates are not available on this server")
+        names = [f"{x}_{c}" for x in ("n", "ca", "c", "o") for c in "xyz"]
+        t = pq.read_table(path, columns=["label_seq", "altloc", *names], filters=[
+            ("pdb_id", "=", pdb_id), ("label_asym_id", "=", asym), ("model", "=", model)]).to_pydict()
+        at = {(q, l or None): i for i, (q, l) in enumerate(zip(t["label_seq"], t["altloc"]))}
+        rows = [at[q, l] for q, l in zip(seq, altloc)]
+        return {"xyz_" + x: [[None if t[f"{x}_{c}"][i] is None else round(t[f"{x}_{c}"][i], 3) for c in "xyz"]
+                             for i in rows] for x in ("n", "ca", "c", "o")}
+
+    return r
