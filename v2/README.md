@@ -3,9 +3,10 @@
 PDBMine v2 rebuilds the PDBMine database from the PDB's mmCIF archive and adds to it. Everything v1
 offers stays: k-mer queries by 1- or 3-letter codes with custom window sizes, per-protein lookup,
 the CSV results (also in v1's file layout), a REST API and Docker images. The `/v1` endpoints are gone;
-`/v2` replaces them. For the exact code described in the PDBMine paper, use the `v1.0` tag.
+`/v2` replaces them. `../CHANGELOG.md` lists the changes; version 1 is at the `v1.0` tag.
 
-This folder holds the v2 database builder (`builder/`). The query service and web page follow.
+This folder holds the database builder (`builder/`), the website and API (`service/`), the weekly update (`update/`) and
+the service's network settings (`network/`).
 
 ## What v2 stores
 
@@ -44,7 +45,7 @@ and RCSB sequence-cluster ids at 30–100% identity.
 
 ## Building
 
-The builder runs in Docker (`builder/Dockerfile`, Python 3.12, gemmi 0.7.3, pyarrow 21, mkdssp 4.4).
+The builder runs in Docker (`builder/Dockerfile`, Python 3.12, gemmi 0.7.3, pyarrow 25, mkdssp 4.4).
 
 ```bash
 docker build -t pdbmine-build v2/builder
@@ -106,7 +107,7 @@ sequence-cluster ids support identity-based filtering.
 docker run --rm --entrypoint python pdbmine-build -m pytest -q tests
 ```
 
-The tests use five small real entries in `builder/tests/data`: an NMR ensemble, an X-ray entry with
+The tests use six small real entries in `builder/tests/data`: an NMR ensemble, an X-ray entry with
 alternate conformations, crambin at 0.54 Å (three conformations and microheterogeneity), a DNA-only
 entry, and an NMR entry that broke DSSP in the v1 pipeline.
 
