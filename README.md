@@ -5,18 +5,15 @@ and side-chain angles, secondary structure and other properties it has there.
 
 **Use it online: https://ifestos.cse.sc.edu/PDBMine/**
 
-- Search with a sequence and a window size, or open a PDB entry by its ID.
-- Filter by date, resolution, method, organism, redundancy or similarity to your own sequences.
-- See Ramachandran plots and secondary structure along the sequence, and download the matches as CSV or Parquet.
-
-The database covers every protein chain in the PDB and is updated weekly.
+Search with a sequence or open a PDB entry, filter by date, resolution, organism and more, and download the matches. The
+same searches are available through an API. The database covers every protein chain in the PDB and is updated weekly.
 
 > **Coming from version 1?** The `/v1/api` addresses are gone and version 1 database files cannot be read. See
 > [Moving from version 1](CHANGELOG.md#moving-from-version-1).
 
 ## API
 
-No key or login. Every search the website makes is available:
+No key or login:
 
 ```bash
 curl https://ifestos.cse.sc.edu/PDBMine/v2/api/search \
@@ -54,12 +51,12 @@ docker run --rm --user $(id -u):$(id -g) -v $PWD/v2/builder/tests/data:/mirror:r
 docker run --rm --user $(id -u):$(id -g) -v $PWD/data:/data pdbmine-service \
   index --release /data/releases/current --out /data/index
 
-# 3. start the website and API
+# 3. start the service
 docker run --rm -p 127.0.0.1:8077:8077 -v $PWD/data/index:/data/index:ro -v $PWD/data/releases:/data/releases:ro \
   pdbmine-service
 ```
 
-Open http://localhost:8077 and search for `TTCCPSIVARSNFNVCRLPGT`.
+Open http://localhost:8077 and search for `TTCCPSIVARSNFNVCRLPGT`. The API is at http://localhost:8077/v2/api/.
 
 For the whole PDB, see [Building](v2/README.md#building). Most of the time goes to DSSP: our first full build took about
 three days on a 20-core machine. Our weekly updates have taken two to eight hours on a small server. Before you put a copy on the internet, read
@@ -71,8 +68,7 @@ three days on a 20-core machine. Our weekly updates have taken two to eight hour
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | what changed in version 2, and how to move from version 1 |
 | [v2/README.md](v2/README.md) | what the database stores, how each value is defined, building, updating and exporting |
-| [v2/service/README.md](v2/service/README.md) | running the website and API, settings, API overview |
-| [v2/DESIGN.md](v2/DESIGN.md) | the website's design |
+| [v2/service/README.md](v2/service/README.md) | running the service, settings, API overview |
 
 ## Version 1
 
@@ -89,7 +85,7 @@ Please also state the database release you used. It is on the website's About pa
 
 ## Questions and problems
 
-Open an [issue](https://github.com/ValafarLab/PDBMine/issues).
+Open an [issue](https://github.com/ValafarLab/PDBMine/issues). For security problems, see [SECURITY.md](SECURITY.md).
 
 ## License and sources
 

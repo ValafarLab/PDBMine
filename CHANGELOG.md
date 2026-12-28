@@ -7,8 +7,7 @@ windows, and each window is looked up in the whole PDB.
 
 ### New
 
-- **Website** with an overview of the whole sequence, Ramachandran plots as density or counts, a table of matches, and a
-  page for each PDB entry.
+- **Website** for searching without writing code.
 - **Filters:** release or deposition date, resolution, R-free, method, organism, redundancy, B-factor, occupancy, single
   entries, and chains similar to sequences you upload.
 - **More for each residue:** secondary structure, omega, chi 1 to 4, accessibility, B-factor, occupancy and backbone

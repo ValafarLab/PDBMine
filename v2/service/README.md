@@ -83,11 +83,10 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `region` on `/matches`, `/density` and `/export` keeps the matches whose angles at one residue lie in a rectangle, e.g.
   `{"residue": 9, "x": "phi", "y": "psi", "x_range": [170, -170], "y_range": [0, 60]}`; a range may cross 180.
 
-## Website
+## Behind a proxy
 
-Plain HTML, CSS and JavaScript in `pdbmine_service/web`, with no build step and nothing loaded from other sites. The look
-is specified in `../DESIGN.md`. All its links are relative, so it works under a prefix. Set `PDBMINE_ROOT_PATH`
-to the prefix; the proxy keeps it, and redirects the prefix without a slash:
+The service works under a prefix. Set `PDBMINE_ROOT_PATH` to the prefix; the proxy keeps it, and redirects the prefix
+without a slash:
 
 ```apache
 # Any capitalization works
