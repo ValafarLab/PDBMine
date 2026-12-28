@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends mmseqs2 && rm -
     && useradd --uid 10001 --create-home pdbmine && install -d -o pdbmine /data/results
 WORKDIR /opt/pdbmine
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && pip uninstall -y -q pip
 COPY pdbmine_service ./pdbmine_service
 ENV PYTHONPATH=/opt/pdbmine PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER pdbmine

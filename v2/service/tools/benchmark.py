@@ -41,12 +41,4 @@ for again in ("first", "repeat"):
     go("export csv, window 7", "/v2/api/export", {"sequence": RUB, "window": 7})
     go("export csv, window 5", "/v2/api/export", {"sequence": RUB, "window": 5})
     go("protein 1RWD", "/v2/api/protein/1RWD")
-    go("v1 protein 1D3Z", "/v1/api/protein/1D3Z")
-    for w in (7, 4):
-        t = time.time()
-        r = c.post("/v1/api/query", json={"residueChain": RUB, "codeLength": 1, "windowSize": w})
-        uid = r.json().get("queryID")
-        while uid and c.get(f"/v1/api/query/{uid}", params={"show": "status"}).json()["status"] == "Running":
-            time.sleep(0.1)
-        print(f"{time.time() - t:8.2f} s  v1 query, window {w}")
-        go(f"v1 answer, window {w}", f"/v1/api/query/{uid}")
+    go("export v1 format, window 7", "/v2/api/export", {"sequence": RUB, "window": 7, "format": "v1"})

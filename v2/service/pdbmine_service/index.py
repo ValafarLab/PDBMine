@@ -275,26 +275,6 @@ def _write_tables(w, release, out):
     return {f"{p}_{a}": i for i, (p, a) in enumerate(zip(c_pdb, c_asym))}
 
 
-def _v1_position_counts(out, meta):
-    """How many chains have residue R at offset i (first models): the table behind v1's jump table."""
-    aa = np.memmap(os.path.join(out, "aa.bin"), np.uint8, "r")
-    start = np.fromfile(os.path.join(out, "run_start.bin"), np.int64)
-    length = np.fromfile(os.path.join(out, "run_len.bin"), np.int32)
-    chain = np.fromfile(os.path.join(out, "run_chain.bin"), np.int32)
-    keep = np.ones(len(chain), bool)
-    keep[1:] = chain[1:] != chain[:-1]
-    start, length = start[keep], length[keep]
-    counts = np.zeros((int(length.max()), LETTER0 + 26), np.int64)
-    for a in range(0, len(start), 20000):
-        s, n = start[a:a + 20000], length[a:a + 20000]
-        off = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
-        lo = int(s[0])
-        block = np.asarray(aa[lo:int(s[-1] + n[-1])])
-        np.add.at(counts, (off, block[np.repeat(s, n) + off - lo]), 1)
-    counts.tofile(os.path.join(out, "v1_counts.bin"))
-    meta["v1_counts"] = {"dtype": counts.dtype.str, "n": counts.size}
-
-
 def build(release, index_dir, keep=1):
     """Build INDEX_DIR/<release name> and point INDEX_DIR/current at it."""
     release = os.path.realpath(release)
@@ -325,7 +305,6 @@ def build(release, index_dir, keep=1):
     log.info("sorting %d positions", base)
     n_res = _sort_positions(tmp, base)
     w.meta["sa"] = {"dtype": np.dtype(np.uint32).str, "n": n_res}
-    _v1_position_counts(tmp, w.meta)
     meta = {"index_version": INDEX_VERSION, "release": name, "release_info": info, "n_positions": base,
             "n_residues": n_res, "arrays": w.meta}
     with open(os.path.join(tmp, "index.json"), "w") as f:
@@ -369,7 +348,6 @@ class Index:
                 self.a[name] = np.memmap(p, dt, "r", shape=(m["n"],)).view(np.ndarray)
             else:
                 self.a[name] = np.fromfile(p, dt)
-        self.a["v1_counts"] = self.a["v1_counts"].reshape(-1, LETTER0 + 26)
         self.release = self.meta["release"]
         self.info = self.meta["release_info"]
         self.n = self.meta["n_positions"]

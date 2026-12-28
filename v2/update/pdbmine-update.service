@@ -1,0 +1,19 @@
+# Edit the user and the paths, then copy both units to /etc/systemd/system
+[Unit]
+Description=Weekly PDBMine update
+Wants=network-online.target
+After=network-online.target docker.service
+StartLimitIntervalSec=2d
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+User=pdbmine
+Environment=PDBMINE_HOME=/srv/pdbmine PDBMINE_CACHE=/srv/pdbmine/cache "PDBMINE_DOCKER=sudo -n docker"
+ExecStart=/srv/pdbmine/update.sh
+ExecStopPost=-/usr/bin/sudo -n docker rm -f pdbmine_update
+TimeoutStartSec=2d
+Restart=on-failure
+RestartSec=6h
+Nice=10
+IOSchedulingClass=idle

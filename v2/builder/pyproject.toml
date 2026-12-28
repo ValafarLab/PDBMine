@@ -13,3 +13,4 @@ pdbmine-build = "pdbmine_build.cli:main"
 
 [tool.setuptools]
 packages = ["pdbmine_build"]
+package-data = { pdbmine_build = ["parents.tsv"] }

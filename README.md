@@ -1,111 +1,94 @@
-# PDBMine (database builder) + DiReDB (query service)
+# PDBMine
 
-This repository contains two components:
+PDBMine finds every place in the Protein Data Bank where a short piece of your sequence occurs, and shows the backbone
+and side-chain angles, secondary structure and other properties it has there.
 
-- pdbmine_db: Python pipeline that downloads PDB structures, generates DSSP files, and compiles a compact binary database file.
-- pdbmine_service: Go REST API that loads the database file into memory and serves query endpoints.
+**Use it online: https://ifestos.cse.sc.edu/PDBMine/**
 
-Typical flow: build the database once with pdbmine_db, then run pdbmine_service to query it.
+Search with a sequence or open a PDB entry, filter by date, resolution, organism and more, and download the matches. The
+same searches are available through an API. The database covers every protein chain in the PDB and is updated weekly.
 
-## Prerequisites
-- Docker (Linux/macOS/Windows). No local Python/Go setup required if you use the images.
+> **Coming from version 1?** The `/v1/api` addresses are gone and version 1 database files cannot be read. See
+> [Moving from version 1](CHANGELOG.md#moving-from-version-1).
 
-## Quick start
+## API
 
-### 1) Build the database
-
-The builder image downloads PDB data and writes outputs into a mounted host folder.
+No key or login:
 
 ```bash
-cd pdbmine_db
-# Build the image
-docker build --rm -t yourname/pdbmine_build .
-
-# Choose a host folder for outputs
-mkdir -p /path/to/ProteinData
-
-# Run the build (this takes time on first run), previous benchmark was 27 hours on an AWS t3.2xlarge instance (8vCPUs, 32 GB Ram)
-# On Linux, replace /path/to/ProteinData with your absolute path.
-docker run -it --rm \
-  --mount type=bind,source="/path/to/ProteinData",target=/data/ProteinData \
-  yourname/pdbmine_build
+curl https://ifestos.cse.sc.edu/PDBMine/v2/api/search \
+  -H 'content-type: application/json' \
+  -d '{"sequence": "TTCCPSIVARSNFNVCRLPGT", "window": 7, "filters": {"max_resolution": 2.5}}'
 ```
 
-Outputs (with the default config in docker_config.yaml):
-- PDB files: /data/ProteinData/pdb
-- DSSP files: /data/ProteinData/dssp
-- Database file: /data/ProteinData/db3_0_1.dat
-- Logs: /data/ProteinData/log/pdbmine.log
+To download the matches of one window as CSV:
 
-Tips:
-- Progress appears in container logs. You can also tail the host log file.
-- You can limit work for a quick demo by setting `runtime.limit-proteins: true` and providing a small `protein-list` in config.yaml.
-
-### 2) Run the API service
-
-The service expects a database file. Two options:
-
-A) Bake the DB into the image (simple for users)
 ```bash
-# Copy or rename the generated DB to the service folder as Database.dat
-cp /path/to/ProteinData/db3_0_1.dat pdbmine_service/Database.dat
-
-cd pdbmine_service
-# Build the API image (Dockerfile copies Database.dat into the image)
-docker build -t diredb .
-
-# Run the API
-# Exposes port 8077. Database is already inside the image at /root/Database.dat
-# Optionally override port with DIREDB_PORT
-docker run --rm -it -p 8077:8077 diredb
+curl https://ifestos.cse.sc.edu/PDBMine/v2/api/export -o matches.csv \
+  -H 'content-type: application/json' \
+  -d '{"sequence": "TTCCPSIVARSNFNVCRLPGT", "window": 7, "frame": 4, "format": "csv"}'
 ```
 
-B) Mount the DB at runtime (avoids baking large files)
+The [API page](https://ifestos.cse.sc.edu/PDBMine/#/api) has all fields, filters and limits, with examples in curl,
+Python and R. There is also an [interactive reference](https://ifestos.cse.sc.edu/PDBMine/docs).
 
-Note: the current Dockerfile copies Database.dat at build time. To use runtime mounting, either place a small placeholder Database.dat when building or adjust the Dockerfile to skip copying it. Then run:
+## Run your own copy
+
+You need Docker on Linux or macOS. This example builds a database from six PDB entries that come with the repository:
+
 ```bash
-# Build service image (ensure Dockerfile doesn’t require Database.dat)
-cd pdbmine_service
-docker build -t diredb .
+git clone https://github.com/ValafarLab/PDBMine.git
+cd PDBMine
+docker build -t pdbmine-build v2/builder
+docker build -t pdbmine-service v2/service
+mkdir data
 
-# Run with the DB mounted and path set via DIREDB_DB
-docker run --rm -it -p 8077:8077 \
-  -e DIREDB_DB=/data/Database.dat \
-  -v /path/to/ProteinData/db3_0_1.dat:/data/Database.dat:ro \
-  diredb
+# 1. build the database
+docker run --rm --user $(id -u):$(id -g) -v $PWD/v2/builder/tests/data:/mirror:ro -v $PWD/data:/data pdbmine-build \
+  build --mirror /mirror --cache /data/cache --releases /data/releases --offline --no-clusters
+
+# 2. index it
+docker run --rm --user $(id -u):$(id -g) -v $PWD/data:/data pdbmine-service \
+  index --release /data/releases/current --out /data/index
+
+# 3. start the service
+docker run --rm -p 127.0.0.1:8077:8077 -v $PWD/data/index:/data/index:ro -v $PWD/data/releases:/data/releases:ro \
+  pdbmine-service
 ```
 
-Environment variables supported by the service:
-- DIREDB_PORT: port to listen on (default 8077)
-- DIREDB_DB: absolute path to the database file inside the container (default: /root/Database.dat as baked by the Dockerfile)
+Open http://localhost:8077 and search for `TTCCPSIVARSNFNVCRLPGT`. The API is at http://localhost:8077/v2/api/.
 
-Memory note: the service loads the DB into RAM (~6 GB for the full dataset). Ensure the host has sufficient memory.
+For the whole PDB, see [Building](v2/README.md#building). Most of the time goes to DSSP: our first full build took about
+three days on a 20-core machine. Our weekly updates have taken two to eight hours on a small server. Before you put a copy on the internet, read
+[Running the service](v2/service/README.md), which covers the proxy, limits and network settings.
 
-### 3) Try an endpoint
-```bash
-curl http://localhost:8077/v1/api/database/header
-```
-See more endpoints in `pdbmine_service/README.md`.
+## Documentation
 
-## Repository structure
-```
-/ (this repo)
-  README.md
-  LICENSE
-  pdbmine_db/
-    Dockerfile, buildDB.py, config files, Python modules
-  pdbmine_service/
-    Dockerfile, Go sources, README.md
-```
+| | |
+|---|---|
+| [CHANGELOG.md](CHANGELOG.md) | what changed in version 2, and how to move from version 1 |
+| [v2/README.md](v2/README.md) | what the database stores, how each value is defined, building, updating and exporting |
+| [v2/service/README.md](v2/service/README.md) | running the service, settings, API overview |
 
-## Building locally (optional)
-- Python builder requires: Python 3.8, dssp, rsync, and packages in `requirements.txt`.
-- Go service builds with Go 1.16+.
-Docker is recommended to avoid local setup.
+## Version 1
 
-## License
-See LICENSE.
+`pdbmine_db` (Python) and `pdbmine_service` (Go) are version 1. They are kept for reference and no longer developed. The
+[`v1.0` release](https://github.com/ValafarLab/PDBMine/releases/tag/v1.0) has the code and its instructions.
 
-## Acknowledgements
-- Protein Data Bank (RCSB) for source structures.
-- DSSP for secondary structure assignment.
+## Citation
+
+Cole C, Ott C, Valdes D, Valafar H. PDBMine: A Reformulation of the Protein Data Bank to Facilitate Structural Data
+Mining. *2019 International Conference on Computational Science and Computational Intelligence (CSCI)*, 2019,
+pp. 1458–1463. [doi:10.1109/CSCI49370.2019.00272](https://doi.org/10.1109/CSCI49370.2019.00272)
+
+Please also state the database release you used. It is on the website's About page and in every API answer.
+
+## Questions and problems
+
+Open an [issue](https://github.com/ValafarLab/PDBMine/issues). For security problems, see [SECURITY.md](SECURITY.md).
+
+## License and sources
+
+The code has the [MIT license](LICENSE). Structures come from the [wwPDB](https://www.wwpdb.org/) (CC0 1.0) and sequence
+clusters from [RCSB PDB](https://www.rcsb.org/). PDBMine uses [Gemmi](https://gemmi.readthedocs.io/),
+[DSSP](https://github.com/PDB-REDO/dssp) and [MMseqs2](https://github.com/soedinglab/MMseqs2).

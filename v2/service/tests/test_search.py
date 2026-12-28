@@ -165,6 +165,10 @@ def test_filters(s, release):
     for r, c in zip(m1.run, c1):
         per[cl[c]].add(int(r))
     assert all(len(v) == 1 for k, v in per.items() if k >= 0)
+    # clusters over two sets of matches; a chain in no cluster counts as its own
+    two = [m0, s.find("GK", Filters())]
+    found = {int(c) for m in two for c in s.a["run_chain"][m.run]}
+    assert s.distinct(two, 30) == len({("cluster", int(cl[c])) if cl[c] >= 0 else ("chain", c) for c in found})
     nmr = [len(s.find("TLTG", Filters(models=m, include_ids=("1D3Z",)))) for m in ("first", "all")]
     assert nmr[0] > 0 and nmr[1] == 10 * nmr[0]      # 1D3Z has ten models
     m = s.find("AL", Filters(max_bfactor=20.0, min_occupancy=1.0, exclude_modified=True))
@@ -174,7 +178,7 @@ def test_filters(s, release):
 
 def test_density_counts_every_pair(s):
     m = s.find("GA")
-    h = s.density(m, 1)
+    h = s.density(s.angle("phi", m, 1), s.angle("psi", m, 1))
     phi, psi = s.values("phi", m, 2)[:, 1], s.values("psi", m, 2)[:, 1]
     ok = ~np.isnan(phi) & ~np.isnan(psi)
     assert h.shape == (72, 72) and h.sum() == ok.sum() > 0

@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the PDBMine container from starting connections
+Before=docker.service
+After=ufw.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/pdbmine/pdbmine-network.nft
+ExecStop=/usr/sbin/nft delete table inet pdbmine
+
+[Install]
+WantedBy=multi-user.target
