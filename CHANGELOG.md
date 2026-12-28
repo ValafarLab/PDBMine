@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0 (not released yet)
+## 2.0 (2026-12-28)
 
 Version 2 is a new builder, a new service and a new website. Searches still work the same way: a sequence is cut into
 windows, and each window is looked up in the whole PDB.
