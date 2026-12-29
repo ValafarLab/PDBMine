@@ -309,8 +309,9 @@ class Searcher:
         for values, name in ((flt.taxonomy_ids, "taxonomy_id"), (flt.uniprot, "uniprot")):
             if values:
                 want = {str(v).upper() for v in values}
-                # A fusion chain lists several, comma separated
-                codes = [i for i, v in enumerate(ix.names[name]) if v and not want.isdisjoint(v.upper().split(","))]
+                # A fusion chain lists several, comma separated. P01116 also stands for its isoforms, such as P01116-2.
+                codes = [i for i, v in enumerate(ix.names[name]) if v and
+                         not want.isdisjoint([y for x in v.upper().split(",") for y in (x, x.split("-")[0])])]
                 mask &= np.isin(a["chain_" + name], codes)
         with self._lock:
             self._chain_masks[key] = mask
@@ -323,13 +324,18 @@ class Searcher:
         """(taxonomy id, usual name, all its names in lower case, one per line, chains), most chains first."""
         a, n = self.a, self.ix.names
         pair = a["chain_taxonomy_id"].astype(np.int64) * len(n["organism"]) + a["chain_organism"]
-        names = {}
+        names, fused, chains = {}, {}, {}
         for p, k in zip(*(x.tolist() for x in np.unique(pair, return_counts=True))):
-            tax, name = n["taxonomy_id"][p // len(n["organism"])], n["organism"][p % len(n["organism"])]
-            if tax and "," not in tax and name:
-                names.setdefault(tax, []).append((k, name))
-        out = [(t, max(v)[1], "\n".join([COMMON_NAMES.get(t, "")] + [x.lower() for _, x in v]), sum(k for k, _ in v))
-               for t, v in names.items()]
+            taxes, name = n["taxonomy_id"][p // len(n["organism"])].split(","), n["organism"][p % len(n["organism"])]
+            for t in taxes:
+                chains[t] = chains.get(t, 0) + k
+            parts = [name] if len(taxes) == 1 else name.split(", ")
+            if name and len(parts) == len(taxes):
+                for t, x in zip(taxes, parts):
+                    (names if len(taxes) == 1 else fused).setdefault(t, []).append((k, x))
+        names = {**fused, **names}      # names from fusion proteins only where no other chain has any
+        out = [(t, max(v)[1], "\n".join([COMMON_NAMES.get(t, "")] + [x.lower() for _, x in v]), chains[t])
+               for t, v in names.items() if t]
         return sorted(out, key=lambda x: (-x[3], x[1]))
 
     def clusters(self, level):

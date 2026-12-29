@@ -4,17 +4,22 @@
   update    incremental update from the PDB website: fetch new/changed entries, drop removed ones
   assemble  publish a release from the cache
   relabel   apply a new parents.tsv to the cache, without reading the PDB files again; the next update publishes it
+  reannotate  read the organisms and UniProt accessions of the cached entries again; the next update publishes them
   export    take a filtered copy of a release (date cutoff, exclusions, conformations)
   status    show what the cache and current release contain
 """
 import argparse
 import functools
+import gzip
 import json
 import logging
 import multiprocessing as mp
 import os
 import shutil
 import sys
+import tempfile
+
+import gemmi
 
 from . import cache
 from .assemble import assemble, prune
@@ -22,6 +27,7 @@ from .defs import SCHEMA_VERSION
 from .entry import pdb_id_from_path
 from .export import CONFORMERS, export
 from .geometry import PARENTS
+from .metadata import entity_annotations
 from .pipeline import run_stage, versions
 from .sources import download_entry, holdings_last_modified, sequence_clusters
 
@@ -159,6 +165,56 @@ def cmd_relabel(args):
     log.info("relabel: %d residues in %d of %d entries", sum(counts), sum(map(bool, counts)), len(ids))
 
 
+def _reannotate_one(job, cache_dir, mirror):
+    """(entry, checksum, {entity: annotations}, chains changed; None if the PDB has a newer file, or the error)"""
+    pid, saved = job
+    try:
+        meta = cache.read_meta(cache_dir, "t1", pid)
+        sha = meta["source"]["sha256"]
+        if saved and saved[0] == sha:
+            return pid, sha, saved[1], cache.reannotate(cache_dir, pid, sha, saved[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(mirror or tmp, pid[1:3].lower(), pid.lower() + ".cif.gz")
+            if not os.path.exists(path) or cache.file_fingerprint(path)["sha256"] != sha:
+                path = download_entry(pid, tmp)
+                if cache.file_fingerprint(path)["sha256"] != sha:
+                    return pid, None, {}, None
+            ann, _ = entity_annotations(gemmi.cif.read(path).sole_block())
+        ann = {e: {k: ann.get(e, {}).get(k) for k in cache.ANNOTATIONS} for e in {c["entity_id"] for c in meta["chains"]}}
+        return pid, sha, ann, cache.reannotate(cache_dir, pid, sha, ann)
+    except Exception as e:
+        return pid, None, {}, repr(e)[:200]
+
+
+def cmd_reannotate(args):
+    known = {}
+    if args.use:
+        with gzip.open(args.use, "rt") as f:
+            known = json.load(f)
+    ids = cache.cached_ids(args.cache, "t1")
+    read = functools.partial(_reannotate_one, cache_dir=args.cache, mirror=args.mirror)
+    out, chains, entries, newer, failed = {}, 0, 0, 0, []
+    with mp.Pool(args.workers) as pool:
+        for i, (pid, sha, ann, n) in enumerate(pool.imap_unordered(read, ((x, known.get(x)) for x in ids), chunksize=50), 1):
+            if isinstance(n, str):
+                failed.append((pid, n))
+            elif n is None:
+                newer += 1      # the next update reads it whole
+            else:
+                out[pid], chains, entries = (sha, ann), chains + n, entries + bool(n)
+            if i % 20000 == 0:
+                log.info("reannotate: %d/%d", i, len(ids))
+    if chains:
+        open(os.path.join(args.cache, "unpublished"), "w").close()
+    if args.save:
+        with gzip.open(args.save, "wt") as f:
+            json.dump(out, f, sort_keys=True)
+    log.info("reannotate: %d chains in %d of %d entries; %d with a newer file at the PDB, %d failed", chains, entries,
+             len(ids), newer, len(failed))
+    for pid, err in failed[:50]:
+        log.warning("reannotate failed %s: %s", pid, err)
+
+
 def cmd_export(args):
     rel = os.path.realpath(args.release)
     print(json.dumps(export(rel, args.out, args.cutoff, args.cutoff_field, args.exclude, args.conformers,
@@ -224,6 +280,14 @@ def main(argv=None):
     common(r, releases=False)
     r.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     r.set_defaults(fn=cmd_relabel)
+
+    n = sub.add_parser("reannotate", help="read organisms and UniProt accessions again")
+    common(n, releases=False)
+    n.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    n.add_argument("--mirror", help="mmCIF mirror, divided layout; entries not in it are downloaded")
+    n.add_argument("--save", help="write what was read to this file (.json.gz)")
+    n.add_argument("--use", help="take it from such a file; only entries not in it are read")
+    n.set_defaults(fn=cmd_reannotate)
 
     e = sub.add_parser("export", help="filtered copy of a release")
     e.add_argument("--release", required=True, help="a release directory, e.g. RELEASES/current")

@@ -19,7 +19,7 @@ const FILTERS = lv => [
     ["exclude_identity", lv, "Also leaves out chains in the same sequence cluster as an excluded entry, at this % identity; needs exclude_ids or exclude_targets"]]],
   ["Chains", [
     ["taxonomy_ids", "list", ["Source organisms, by NCBI taxonomy ID; see ", to("organisms", "Organisms")]],
-    ["uniprot", "list", "UniProt accessions, as deposited; of a fusion, only the first"],
+    ["uniprot", "list", "UniProt accessions, as deposited; one also finds its isoforms"],
     ["nonredundant", lv, "One chain per sequence cluster, at this % identity"],
     ["exclude_targets", "text", ["The id that ", to("similar", "Similar chains"), " returned"]]]],
   ["Residues", [
