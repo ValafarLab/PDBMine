@@ -4,6 +4,7 @@
   7efd  X-ray, altlocs A/B on a stretch of residues
   1ejg  crambin at 0.54 A: altlocs A/B/C, microheterogeneity PRO/SER 22 and LEU/ILE 25
   1aw4  DNA only (no protein rows)
+  2rh1  a receptor with T4 lysozyme inside: one chain, two proteins, two organisms
   1rwd  NMR entry that crashed DSSP in the v1 pipeline
 """
 import json
@@ -109,6 +110,64 @@ def test_relabel_changes_only_the_letters(tmp_path, monkeypatch):
     assert new["aa"].to_pylist().count("Z") == old["resname"].to_pylist().count("THR") > 0
     assert os.path.exists(tmp_path / "unpublished")         # so that the next update publishes it
     assert cache.relabel(c, "1EJG", {"THR": "Z"}) == 0
+
+
+FUSION = {"organism": "Homo sapiens, Enterobacteria phage T4", "taxonomy_id": "9606,10665", "uniprot": "P07550,P00720"}
+
+
+def test_fusion_keeps_every_source():
+    c = t1_df("2rh1")[1][0]
+    assert {k: c[k] for k in FUSION} == FUSION
+
+
+@pytest.mark.parametrize("rows, want", [
+    ([("Homo sapiens", "9606"), ("Escherichia coli", "562"), ("Homo sapiens", "9606")], ("Homo sapiens, Escherichia coli", "9606,562")),
+    ([("S. cerevisiae S288c", "559292"), ("Yeast (strain S288c)", "559292")], ("S. cerevisiae S288c", "559292")),
+    ([("Mus musculus, Homo sapiens", "10090, 9606")], ("Mus musculus, Homo sapiens", "10090,9606")),
+    ([("Influenza A virus (A/X, H1N1)", "11320")], ("Influenza A virus (A/X, H1N1)", "11320")),
+    ([(None, None), ("Homo sapiens", None)], ("Homo sapiens", None)),
+    ([(None, "9606")], (None, "9606")),
+    ([(None, None)], (None, None))])
+def test_sources(rows, want):
+    from pdbmine_build.metadata import _sources
+    assert _sources(rows) == want
+
+
+def test_reannotate(tmp_path, monkeypatch):
+    """A cache with only the first source of each chain gets the others; nothing else changes."""
+    from pdbmine_build import cli
+    mirror = tmp_path / "m"
+    for x in ("2rh1", "1d3z", "8tlw"):
+        os.makedirs(mirror / x[1:3])
+        shutil.copy(f(x), mirror / x[1:3])
+    caches = [str(tmp_path / x) for x in "ab"]
+    run_stage("t1", [f("2rh1"), f("1d3z"), f("8tlw")], caches[0], 1)
+    want = {x: cache.read_meta(caches[0], "t1", x) for x in ("2RH1", "1D3Z", "8TLW")}
+    pp, mp = cache.paths(caches[0], "t1", "2RH1")
+    old = cache.read_meta(caches[0], "t1", "2RH1")
+    old["chains"][0].update(organism="Homo sapiens", taxonomy_id="9606", uniprot="P07550")
+    with open(mp, "w") as fh:
+        json.dump(old, fh)
+    shutil.copytree(caches[0], caches[1])
+    with open(pp, "rb") as fh:
+        residues = fh.read()
+
+    def no_download(*_):
+        raise OSError("not needed")
+    monkeypatch.setattr(cli, "download_entry", no_download)
+    saved = str(tmp_path / "saved.json.gz")
+    for _ in range(2):      # the second time from a cache that has them already: the file is as good
+        cli.main(["reannotate", "--cache", caches[0], "--mirror", str(mirror), "--save", saved, "--workers", "2"])
+    cli.main(["reannotate", "--cache", caches[1], "--use", saved, "--workers", "2"])
+    for c in caches:
+        assert {x: cache.read_meta(c, "t1", x) for x in want} == want
+        assert os.path.exists(os.path.join(c, "unpublished"))
+    with open(pp, "rb") as fh:
+        assert fh.read() == residues
+    assert cache.reannotate(caches[0], "2RH1", "another file", {"1": FUSION}) is None
+    os.remove(os.path.join(caches[0], "unpublished"))
+    cli.main(["reannotate", "--cache", caches[0], "--use", saved, "--workers", "2"])       # nothing left to change
+    assert not os.path.exists(os.path.join(caches[0], "unpublished"))
 
 
 def test_no_protein():

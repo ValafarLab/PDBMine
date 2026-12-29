@@ -111,5 +111,28 @@ def relabel(cache, pdb_id, parents):
     return n
 
 
+ANNOTATIONS = ("organism", "taxonomy_id", "uniprot")
+
+
+def reannotate(cache, pdb_id, sha256, entities):
+    """Give the chains of a cached entry the organisms and accessions in `entities`, {entity id: {...}}. Returns how many
+    changed, or None if the entry was built from another file than the one with this checksum."""
+    meta = read_meta(cache, "t1", pdb_id)
+    if not meta or meta["source"]["sha256"] != sha256:
+        return None
+    n = 0
+    for c in meta["chains"]:
+        new = entities.get(c["entity_id"])
+        if new is not None and any(c[k] != new.get(k) for k in ANNOTATIONS):
+            c.update({k: new.get(k) for k in ANNOTATIONS})
+            n += 1
+    if n:
+        def dump(p):
+            with open(p, "w") as f:
+                json.dump(meta, f)
+        _write_atomic(paths(cache, "t1", pdb_id)[1], dump)
+    return n
+
+
 def to_table(columns, schema):
     return pa.Table.from_pydict(columns, schema=schema)

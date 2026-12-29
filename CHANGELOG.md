@@ -16,6 +16,9 @@
   `label_chain` is new.
 - Residue names of five letters are no longer cut to three, and selenocysteine and pyrrolysine are named.
 - A `region` narrower than 0.01 degrees is an error. It returned all matches.
+- Fusion proteins keep all their organisms and UniProt accessions, and the filters find them by each. Only the first of
+  each was kept before.
+- A UniProt accession in the filter also finds its isoforms: `P01116` finds chains deposited as `P01116-2`.
 
 ## 2.0 (2026-12-28)
 

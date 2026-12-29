@@ -37,6 +37,8 @@ def app(release, tmp_path_factory):
             c.update({f"cluster_{x}": None for x in LEVELS}, seqres="XXXXXXXXX")
         if key == ("1RWD", "A"):
             c["taxonomy_id"] = "2261 , 9606"
+        if key == ("205L", "A"):        # a fusion protein
+            c.update(organism="Tequatrovirus T4, Bos taurus", taxonomy_id="10665,9913", uniprot="P00720,P01116-2")
         if c["pdb_id"] == "1SRE":       # the author's B is the PDB's A
             c["auth_asym_id"] = {"A": "B", "B": "C"}[c["label_asym_id"]]
     edit(os.path.join(rel, "chains.parquet"), chain)
@@ -73,6 +75,20 @@ def test_taxonomy_with_blanks(c):
     for tax in ("2261", "9606"):
         assert count(c, "AKYV", taxonomy_ids=[tax], include_ids=["1RWD"]) == 1
     assert c.get("/v2/api/protein/1RWD").json()["chains"][0]["taxonomy_id"] == "2261,9606"
+
+
+def test_fusion_is_found_by_every_source(c):
+    seq = c.get("/v2/api/protein/205L").json()["chains"][0]["residues"]["aa"]
+    seq = "".join(seq)[:4]
+    n = count(c, seq, include_ids=["205L"])
+    assert n > 0
+    for f in ({"taxonomy_ids": ["10665"]}, {"taxonomy_ids": ["9913"]}, {"uniprot": ["P00720"]}, {"uniprot": ["P01116"]},
+              {"uniprot": ["p01116-2"]}):
+        assert count(c, seq, include_ids=["205L"], **f) == n
+    for f in ({"uniprot": ["P01116-1"]}, {"uniprot": ["P0111"]}, {"taxonomy_ids": ["991"]}):
+        assert count(c, seq, include_ids=["205L"], **f) == 0
+    cow = {"taxonomy_id": "9913", "name": "Bos taurus", "chains": 1}
+    assert c.get("/v2/api/organisms?q=bos").json()["organisms"] == [cow] == c.get("/v2/api/organisms?q=cow").json()["organisms"]
 
 
 def test_same_sequence_without_a_cluster(app):

@@ -24,7 +24,7 @@ One row per residue, per model, per conformation, for every protein chain in eve
 | Coordinates | backbone N, CA, C, O |
 
 Per entry: method, resolution, R-free, R-work, deposition / release / last revision dates, model count,
-title. Per chain: organism, NCBI taxonomy id, UniProt accession, full sequence, observed residue count,
+title. Per chain: organisms, NCBI taxonomy ids and UniProt accessions (several, separated by commas, for a fusion protein), full sequence, observed residue count,
 and RCSB sequence-cluster ids at 30–100% identity.
 
 ## Definitions
@@ -70,6 +70,8 @@ docker run --rm --user $(id -u):$(id -g) --cap-drop ALL -v $PWD:/w pdbmine-build
 - Parents of modified residues are listed in `builder/pdbmine_build/parents.tsv`. To pick up newly released ones, run
   `builder/tools/make_parents.py`, rebuild the image and run `relabel --cache /w/cache`: it corrects the cache without
   reading the PDB files again, and the next `update` publishes it.
+- `reannotate --cache /w/cache` reads only the organisms and UniProt accessions again, from a mirror (`--mirror`) or the PDB
+  website. `--save` keeps the result, and `--use` applies it to another cache without the PDB files.
 - Each run publishes a dated release under `releases/` and then points `releases/current` at it in one
   step. A release that lost more than 2% of entries or rows compared with `current` is refused and
   `current` stays as it was. The newest three releases are kept.
