@@ -34,7 +34,7 @@ Python and R. There is also an [interactive reference](https://ifestos.cse.sc.ed
 
 ## Run your own copy
 
-You need Docker on Linux or macOS. This example builds a database from six PDB entries that come with the repository:
+You need Docker on Linux or macOS. This example builds a database from seven PDB entries that come with the repository:
 
 ```bash
 git clone https://github.com/ValafarLab/PDBMine.git
@@ -66,7 +66,7 @@ three days on a 20-core machine. Our weekly updates have taken two to eight hour
 
 | | |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | what changed in version 2, and how to move from version 1 |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each version, and how to move from version 1 |
 | [v2/README.md](v2/README.md) | what the database stores, how each value is defined, building, updating and exporting |
 | [v2/service/README.md](v2/service/README.md) | running the service, settings, API overview |
 
