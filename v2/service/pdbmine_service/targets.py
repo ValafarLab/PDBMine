@@ -173,13 +173,41 @@ class Targets:
                     path, pacsv.ReadOptions(column_names=names), pacsv.ParseOptions(delimiter="\t")).columns)}
         # Coverage of the shorter of the two, so a domain inside a longer chain still counts
         ok = hit["aln"] >= coverage * np.minimum(hit["qlen"], hit["tlen"])
-        query, target, ident = hit["query"][ok], hit["target"][ok], np.round(100 * hit["ident"][ok], 1)
+        q2, t2 = self._exact(ix, [x for _, x in seqs], until)
+        query, target = np.append(hit["query"][ok], q2), np.append(hit["target"][ok], t2)
+        ident = np.append(np.round(100 * hit["ident"][ok], 1), np.full(len(q2), 100.0))
+        _, one = np.unique(np.stack([query, target]), axis=1, return_index=True)     # found both ways: counted once
+        query, target, ident = query[one], target[one], ident[one]
         order = np.argsort(s.a["chain_seq"], kind="stable")
         by_seq = s.a["chain_seq"][order]
         found = [self._closest(s, order, by_seq, target[query == i], ident[query == i]) for i in range(len(seqs))]
         chains = np.flatnonzero(np.isin(s.a["chain_seq"], target)).tolist()
         log.info("target search: %d sequences, %d hits, %.1f s", len(seqs), len(target), time.time() - t)
         return chains, found
+
+    @staticmethod
+    def _exact(ix, seqs, until=float("inf")):
+        """(query, sequence) numbers where one holds the other whole. MMseqs2 finds no peptide shorter than about 18
+        residues, and takes X for a mismatch. Fewer than 5 residues are in most proteins, so those must be all of it."""
+        starts, number = np.cumsum([0] + [len(x) + 1 for x in ix.sequences]), {x: i for i, x in enumerate(ix.sequences)}
+        text = "\n".join(ix.sequences)
+        short = [(i, x) for x, i in number.items() if 5 <= len(x) <= 50 and x.strip("X")]
+        out = set()
+        for q, x in enumerate(seqs):
+            if time.monotonic() > until:
+                raise SearchFailed("the sequence search took too long; upload fewer sequences")
+            if not x.strip("X"):
+                continue
+            if len(x) < 5:
+                out.update((q, i) for i in [number.get(x)] if i is not None)
+                continue
+            at = text.find(x)
+            while at >= 0:
+                i = int(np.searchsorted(starts, at, "right")) - 1
+                out.add((q, i))
+                at = text.find(x, int(starts[i + 1]))
+            out.update((q, i) for i, s in short if s in x)
+        return np.array(sorted(out), np.int64).reshape(-1, 2).T
 
     @staticmethod
     def _closest(s, order, by_seq, seq, ident):

@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import shutil
+from functools import cached_property
 
 import numpy as np
 import pyarrow as pa
@@ -339,6 +340,8 @@ class Index:
             raise RuntimeError("index was built by a different version of the service; rebuild it")
         with open(os.path.join(self.path, "names.json")) as f:
             self.names = json.load(f)
+        # Some entries write "10090, 9606", or a blank after the number
+        self.names["taxonomy_id"] = [",".join(p.strip() for p in t.split(",")) for t in self.names["taxonomy_id"]]
         self.a = {}
         for name, m in self.meta["arrays"].items():
             p, dt = os.path.join(self.path, name + ".bin"), np.dtype(m["dtype"])
@@ -358,6 +361,15 @@ class Index:
         n_chain = len(self.a["chain_entry"])
         self.run_order = np.argsort(rc, kind="stable")
         self.chain_runs = np.searchsorted(rc[self.run_order], np.arange(n_chain + 1))
+
+    @cached_property
+    def sequences(self):
+        """The unique full sequences; `chain_seq` numbers them. '' where a chain has none."""
+        out = [""] * (int(self.a["chain_seq"].max(initial=-1)) + 1)
+        with open(os.path.join(self.path, "sequences.fasta")) as f:
+            for head in f:
+                out[int(head[1:])] = next(f).strip()
+        return out
 
     def warm(self, everything=False):
         """Read the arrays every search touches, or all the others, front to back into the file cache."""

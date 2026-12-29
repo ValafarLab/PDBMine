@@ -555,10 +555,11 @@ def router(state):
 
     @r.get("/protein/{pdb_id}")
     @heavy
-    def protein(pdb_id: str, chain: str | None = None, conformers: str = "first", models: str = "first",
-                coordinates: bool = False, residues: bool = True):
+    def protein(pdb_id: str, chain: str | None = None, label_chain: str | None = None, conformers: str = "first",
+                models: str = "first", coordinates: bool = False, residues: bool = True):
         """All residues of one entry. Values are listed per residue; gaps appear as jumps in seq_position.
-        `residues=false` lists the chains only."""
+        `residues=false` lists the chains only. `chain` is the author's name of a chain, or the PDB's (label) name where
+        no chain has that author name; `label_chain` is only the latter."""
         s = state.get()
         a, rd = s.a, Reader(s)
         e = s.ix.entry_lookup.get(pdb_id.upper())
@@ -567,10 +568,13 @@ def router(state):
         if conformers not in CONFORMERS or models not in ("all", "first"):
             raise BadRequest("conformers must be first, major or all; models must be all or first")
         lo, hi = np.searchsorted(a["chain_entry"], [e, e + 1])
-        out, size = [], 0
-        for c in range(lo, hi):
-            if chain is not None and chain not in (a["chain_auth"][c].decode(), a["chain_label"][c].decode()):
-                continue
+        out, size, use = [], 0, range(lo, hi)
+        if chain is not None:
+            use = [c for c in use if a["chain_auth"][c].decode() == chain] or \
+                [c for c in use if a["chain_label"][c].decode() == chain]
+        if label_chain is not None:
+            use = [c for c in use if a["chain_label"][c].decode() == label_chain]
+        for c in use:
             runs = s.ix.run_order[s.ix.chain_runs[c]:s.ix.chain_runs[c + 1]]
             if not residues:
                 out.append({**rd.chain(c), "models": len(runs),
@@ -597,8 +601,8 @@ def router(state):
                                        cols["seq_position"], cols["altloc"]))
                 out.append({**rd.chain(c), "model": int(a["run_model"][run]),
                             "gaps": int((a["aa"][start:start + n] == GAP).sum()), "residues": cols})
-        if chain is not None and not out:
-            raise NotFound(f"{pdb_id.upper()} has no protein chain {chain}")
+        if not out and (chain is not None or label_chain is not None):
+            raise NotFound(f"{pdb_id.upper()} has no protein chain {label_chain if chain is None else chain}")
         return {"release": s.ix.release, **rd.entry(e), "models": int(a["entry_models"][e]), "chains": out}
 
     def coords(s, pdb_id, asym, model, seq, altloc):
