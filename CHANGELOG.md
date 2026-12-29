@@ -1,24 +1,43 @@
 # Changelog
 
-## Unreleased
+## 2.1 (2026-12-30)
 
-- `exclude_identity` without `exclude_ids` or `exclude_targets` is now an error. It widens an exclusion, so alone it did
-  nothing, without saying so.
-- Answers list the ids in `include_ids` and `exclude_ids` that are not in the release, as `unknown_ids`.
+Searches, matches and angles are the same as in 2.0. This version corrects filters and options that did less than they
+said. **If you used one of those listed under Fixed, run the search again.**
+
+### Fixed
+
+- **Uploaded sequences** also exclude the chains that hold them whole. Peptides below about 18 residues excluded nothing
+  before, not even exact copies. (Below 5 residues, only a chain that is the same as a whole.)
+- **Chains without a sequence cluster,** mostly short peptides, are grouped by identical sequence in `exclude_identity`,
+  `nonredundant` and `clusters_90`. Before, each counted as different.
+- **Fusion proteins** keep all their organisms and UniProt accessions, and the filters find them by each. Only the first
+  of each was kept before. This affects about 2% of entries.
+- **UniProt filter:** an accession also finds its isoforms, so `P01116` finds chains deposited as `P01116-2`.
+- **Organism filter:** finds the 164 entries that have blanks around their taxonomy id.
+- **`/protein` with `chain`** returns only the chain with that author's name, not also another chain whose PDB name is the
+  same.
+- **Residue names** of five letters are no longer cut to three, and selenocysteine and pyrrolysine are named.
+
+### New
+
 - `/density` with a `region` also returns the distribution inside it, as `selected.counts`. `counts` is still over all
   matches; the README said otherwise.
-- Uploaded sequences also exclude the chains that hold them whole. Peptides below about 18 residues excluded nothing before,
-  not even exact copies. (Below 5 residues, only a chain that is the same as a whole.)
-- Chains without a sequence cluster, mostly short peptides, are grouped by identical sequence in `exclude_identity`,
-  `nonredundant` and `clusters_90`. Before, each counted as different.
-- The organism filter finds the 164 entries that have blanks around their taxonomy id.
-- `/protein` with `chain` returns only the chain with that author's name, not also another chain whose PDB name is the same.
-  `label_chain` is new.
-- Residue names of five letters are no longer cut to three, and selenocysteine and pyrrolysine are named.
+- Answers list the ids in `include_ids` and `exclude_ids` that are not in the release, as `unknown_ids`.
+- `/protein` takes `label_chain`, the PDB's own name of a chain.
+- The builder's `reannotate` command reads organisms and UniProt accessions again without a new build.
+
+### Changed
+
+- `exclude_identity` without `exclude_ids` or `exclude_targets` is an error. It widens an exclusion, so alone it did
+  nothing, without saying so.
 - A `region` narrower than 0.01 degrees is an error. It returned all matches.
-- Fusion proteins keep all their organisms and UniProt accessions, and the filters find them by each. Only the first of
-  each was kept before.
-- A UniProt accession in the filter also finds its isoforms: `P01116` finds chains deposited as `P01116-2`.
+- `organism`, `taxonomy_id` and `uniprot` can hold several values, separated by commas.
+
+### Updating your own copy
+
+Rebuild both images. Then run the builder's `reannotate`, `update` or `assemble`, and `index`, as described in
+[Building](v2/README.md#building). Existing caches and releases can still be read.
 
 ## 2.0 (2026-12-28)
 
