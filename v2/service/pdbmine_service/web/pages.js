@@ -19,7 +19,7 @@ const FILTERS = lv => [
     ["exclude_identity", lv, "Also leaves out chains in the same sequence cluster as an excluded entry, at this % identity; needs exclude_ids or exclude_targets"]]],
   ["Chains", [
     ["taxonomy_ids", "list", ["Source organisms, by NCBI taxonomy ID; see ", to("organisms", "Organisms")]],
-    ["uniprot", "list", "UniProt accessions"],
+    ["uniprot", "list", "UniProt accessions, as deposited; of a fusion, only the first"],
     ["nonredundant", lv, "One chain per sequence cluster, at this % identity"],
     ["exclude_targets", "text", ["The id that ", to("similar", "Similar chains"), " returned"]]]],
   ["Residues", [
@@ -52,10 +52,10 @@ const ENDPOINTS = [
   { id: "export", name: "Export", post: "export", purpose: "All matches as a file", file: "pdbmine.csv", example: { ...BODY, filters: { nonredundant: 90 }, frame: 6, format: "csv" },
     fields: () => [["frame", "number", "One window, counted from 0; without it, the whole sequence"], ["format", "csv, parquet or v1; default csv", "v1 is the archive of small files that PDBMine 1 returned"], REGION()] },
   { id: "similar", name: "Similar chains", post: "targets", purpose: "An id that leaves similar proteins out of a search", norun: true, own: true, example: { fasta: ">my protein\n" + SEQ, identity: 30 },
-    fields: () => [["fasta", "text, required", "Up to 200 sequences"], ["identity", "20 to 100; default 30", "Lowest % identity that counts as similar"], ["coverage", "0.1 to 1; default 0.5", "Lowest share of the sequence that must align"]],
+    fields: () => [["fasta", "text, required", "Up to 200 sequences; below about 18 residues, only exact copies are found"], ["identity", "20 to 100; default 30", "Lowest % identity that counts as similar"], ["coverage", "0.1 to 1; default 0.5", "Lowest share of the sequence that must align"]],
     more: [["Later", [["GET targets/{id}", "", "The same answer again, for a week"]]]] },
   { id: "protein", name: "Protein", get: "protein/1IRO", path: "protein/{id}", purpose: "One entry, residue by residue", query: { chain: "A" },
-    fields: () => [["chain", "text", "One chain"], ["conformers", "first, major or all; default first", "Alternate conformations"], ["models", "first or all; default first", "Models of an NMR ensemble"],
+    fields: () => [["chain", "text", "One chain, by the author's name"], ["label_chain", "text", "One chain, by the name in label_chain"], ["conformers", "first, major or all; default first", "Alternate conformations"], ["models", "first or all; default first", "Models of an NMR ensemble"],
       ["coordinates", "true or false; default false", "Also the backbone atoms"], ["residues", "true or false; default true", "false lists the chains only"]] },
   { id: "organisms", name: "Organisms", get: "organisms", purpose: "Taxonomy IDs by organism name", query: { q: "human", limit: 3 },
     fields: () => [["q", "text", "Part of a name"], ["taxonomy_id", "text", "One or more IDs, separated by commas"], ["limit", "1 to 100; default 20", "Organisms to return"]] },

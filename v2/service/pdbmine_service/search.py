@@ -14,7 +14,7 @@ from .index import (CLUSTER_LEVELS, DECODE, FLAG_MODIFIED, KEY_LEN, LETTER0, RES
 THREE_TO_ONE = {
     "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "ASX": "B", "CYS": "C", "GLU": "E", "GLN": "Q", "GLX": "Z",
     "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F", "PRO": "P", "SER": "S",
-    "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V",
+    "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V", "SEC": "U", "PYL": "O",
 }
 ONE_TO_THREE = {v: k for k, v in THREE_TO_ONE.items()}
 MAX_ASA = {  # Tien et al. 2013, theoretical; the same table the builder uses
@@ -303,9 +303,8 @@ class Searcher:
         drop = out[ent]
         drop[np.asarray(flt.exclude_chains, np.int64)] = True
         if flt.exclude_identity is not None:
-            cl = self.clusters(flt.exclude_identity)
-            hit = np.unique(cl[drop])
-            drop |= np.isin(cl, hit[hit >= 0])
+            cl = self.cluster_of(np.arange(len(ent)), flt.exclude_identity)
+            drop |= np.isin(cl, np.unique(cl[drop]))
         mask &= ~drop
         for values, name in ((flt.taxonomy_ids, "taxonomy_id"), (flt.uniprot, "uniprot")):
             if values:
@@ -374,9 +373,17 @@ class Searcher:
             m = self._one_per_cluster(m, flt.nonredundant)
         return m
 
+    @cached_property
+    def unclustered(self):
+        """A number below 0 for each chain, used where the PDB gives it no cluster, as for peptides of 10 residues or
+        fewer: the same for chains of the same sequence, and its own for one without a known residue."""
+        known = np.array([bool(s.strip("X")) for s in self.ix.sequences] or [False])
+        seq = self.a["chain_seq"].astype(np.int64)
+        return np.where(known[seq], -1 - seq, -1 - len(known) - np.arange(len(seq)))
+
     def cluster_of(self, chain, level):
         cl = self.clusters(level)[chain].astype(np.int64)
-        return np.where(cl < 0, -1 - chain.astype(np.int64), cl)    # not in any cluster: stands alone
+        return np.where(cl < 0, self.unclustered[chain], cl)
 
     def distinct(self, parts, level):
         """Sequence clusters among the chains of several sets of matches, each counted once."""
@@ -450,7 +457,7 @@ class Searcher:
 
     def resnames(self, m, w):
         aa = DECODE[self.read("aa", m, w)]
-        out = np.vectorize(lambda c: ONE_TO_THREE.get(c, "UNK"), otypes=["U5"])(aa) if len(m) else aa
+        out = np.vectorize(lambda c: ONE_TO_THREE.get(c, "UNK"), otypes=["U5"])(aa).astype("U5") if len(m) else aa
         p = (m.pos[:, None] + np.arange(w)).ravel()
         if len(self.a["mod_pos"]):
             at = np.minimum(np.searchsorted(self.a["mod_pos"], p), len(self.a["mod_pos"]) - 1)
@@ -490,6 +497,8 @@ class Searcher:
             if not (-180 <= lo <= 180 and -180 <= hi <= 180) or lo == hi:
                 raise BadRequest("a range must be two different angles between -180 and 180")
             v, lo, hi = self.angle(name, m, offset), round(lo * 100), round(hi * 100)
+            if lo == hi:        # the modulo below would take it for the whole circle
+                raise BadRequest("a range must be at least 0.01 degrees wide")
             keep &= (v > -32768) & ((v - lo) % 36000 < ((hi - lo) % 36000 or 36000))
         return keep
 

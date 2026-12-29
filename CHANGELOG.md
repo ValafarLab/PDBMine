@@ -7,6 +7,15 @@
 - Answers list the ids in `include_ids` and `exclude_ids` that are not in the release, as `unknown_ids`.
 - `/density` with a `region` also returns the distribution inside it, as `selected.counts`. `counts` is still over all
   matches; the README said otherwise.
+- Uploaded sequences also exclude the chains that hold them whole. Peptides below about 18 residues excluded nothing before,
+  not even exact copies. (Below 5 residues, only a chain that is the same as a whole.)
+- Chains without a sequence cluster, mostly short peptides, are grouped by identical sequence in `exclude_identity`,
+  `nonredundant` and `clusters_90`. Before, each counted as different.
+- The organism filter finds the 164 entries that have blanks around their taxonomy id.
+- `/protein` with `chain` returns only the chain with that author's name, not also another chain whose PDB name is the same.
+  `label_chain` is new.
+- Residue names of five letters are no longer cut to three, and selenocysteine and pyrrolysine are named.
+- A `region` narrower than 0.01 degrees is an error. It returned all matches.
 
 ## 2.0 (2026-12-28)
 

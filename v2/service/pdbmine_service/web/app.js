@@ -89,7 +89,7 @@ async function protein(params, id, signal) {
     const mine = ctl.signal, wait = setTimeout(() => plot.clear("Loading"), 300), chain = st.chain;
     history.replaceState(null, "", `#/protein/${encodeURIComponent(id)}?chain=${encodeURIComponent(chain.label_chain)}`);
     try {
-      const r = await getJson(`protein/${encodeURIComponent(id)}?` + new URLSearchParams({ chain: chain.label_chain, conformers: st.conformers, models: st.models }), undefined, mine);
+      const r = await getJson(`protein/${encodeURIComponent(id)}?` + new URLSearchParams({ label_chain: chain.label_chain, conformers: st.conformers, models: st.models }), undefined, mine);
       if (mine.aborted) return;
       chainError.replaceChildren();
       draw(chain, rowsOf(r.chains.filter(c => c.label_chain === chain.label_chain)));
