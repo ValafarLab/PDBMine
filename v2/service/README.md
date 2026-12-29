@@ -77,6 +77,9 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `before` is strict, and uses the release date unless `date_field` is `deposition`.
 - `conformers` is `first` (v1's choice), `major` (highest occupancy) or `all`.
 - `exclude_ids` drops entries; with `exclude_identity` (30–100) also every chain in the same sequence cluster.
+  `exclude_identity` needs `exclude_ids` or `exclude_targets`; alone it is an error.
+- `unknown_ids` in the answers lists the ids in `include_ids` and `exclude_ids` that are not in the release. `/export`
+  returns a file, so it does not have it.
 - `exclude_targets` takes the id from `/targets`: chains matching an uploaded sequence by MMseqs2 at the given identity and
   coverage are dropped. Uploaded sequences are not stored, only their names, lengths and the chains they matched.
 - A window never spans residues missing from the structure.

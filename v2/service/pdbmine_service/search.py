@@ -2,7 +2,7 @@
 import datetime as dt
 import hashlib
 from collections import OrderedDict
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from functools import cached_property
 from threading import Lock
 
@@ -99,19 +99,17 @@ class Filters:
     max_bfactor: float | None = None
     min_occupancy: float | None = None
     exclude_modified: bool = False
-    ids_missing: tuple = field(default=(), compare=False)
 
     @cached_property
     def chain_key(self):
         """Stands for the fields that decide which chains are kept."""
-        skip = {"models", "conformers", "max_bfactor", "min_occupancy", "exclude_modified", "nonredundant",
-                "ids_missing"}
+        skip = {"models", "conformers", "max_bfactor", "min_occupancy", "exclude_modified", "nonredundant"}
         return self._digest(skip)
 
     @cached_property
     def key(self):
         """Stands for all the fields. Lists of ids can be long, so caches keep this and not the filters."""
-        return self._digest({"ids_missing"})
+        return self._digest(())
 
     def _digest(self, skip):
         return hashlib.sha256(repr([(f.name, getattr(self, f.name)) for f in fields(self)
@@ -343,6 +341,11 @@ class Searcher:
     def entry_numbers(self, ids):
         found = (self.ix.entry_lookup.get(str(i).strip().upper()) for i in ids)
         return np.array([i for i in found if i is not None], np.int64)
+
+    def unknown_ids(self, ids):
+        """The ids that are not entries of this release, each once."""
+        ids = dict.fromkeys(str(i).strip().upper() for i in ids)
+        return [i for i in ids if i not in self.ix.entry_lookup]
 
     def _filter(self, m, w, flt):
         a = self.a

@@ -55,7 +55,8 @@ export const isPdbId = text => /^[0-9][A-Za-z0-9]{3}$/.test(text.trim());
 export function toBody(q, allMethods) {
   const f = { date_field: q.date_field, conformers: q.conformers, models: q.models, exclude_modified: q.exclude_modified, methods: methodsWith(allMethods, q.methods),
     uniprot: q.uniprot, include_ids: q.include_ids, exclude_ids: q.exclude_ids, taxonomy_ids: q.organisms.map(o => o.id) };
-  for (const k of ["max_resolution", "max_r_free", "nonredundant", "max_bfactor", "min_occupancy", "exclude_identity"]) if (q[k] != null) f[k] = q[k];
+  for (const k of ["max_resolution", "max_r_free", "nonredundant", "max_bfactor", "min_occupancy"]) if (q[k] != null) f[k] = q[k];
+  if (q.exclude_identity != null && (q.targets || q.exclude_ids.length)) f.exclude_identity = q.exclude_identity;
   if (q.before) f.before = q.before;
   if (q.targets) f.exclude_targets = q.targets.id;
   return { sequence: q.seq, window: q.w, filters: f };
