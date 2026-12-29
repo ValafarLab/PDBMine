@@ -83,8 +83,14 @@ curl -s localhost:8077/v2/api/search -H 'content-type: application/json' -d '{
 - `exclude_targets` takes the id from `/targets`: chains matching an uploaded sequence by MMseqs2 at the given identity and
   coverage are dropped. Uploaded sequences are not stored, only their names, lengths and the chains they matched.
 - A window never spans residues missing from the structure.
-- `region` on `/matches`, `/density` and `/export` keeps the matches whose angles at one residue lie in a rectangle, e.g.
+- `max_bfactor`, `min_occupancy` and `exclude_modified` drop a match when any residue of the window fails.
+- `region` is a rectangle of the angles at one residue, e.g.
   `{"residue": 9, "x": "phi", "y": "psi", "x_range": [170, -170], "y_range": [0, 60]}`; a range may cross 180.
+  `/matches` and `/export` return only the matches inside it. `/density` still counts all matches in `counts`,
+  `fine_counts` and `points`, and describes those inside as `selected`; `selected.counts` is their distribution.
+- `/density` without `frame` adds up all windows that cover the residue, so a residue found through several of them counts
+  once for each. `clusters_90` counts distinct proteins.
+- `points` on `/density` is null, not cut short, when there are more pairs than asked for.
 
 ## Behind a proxy
 

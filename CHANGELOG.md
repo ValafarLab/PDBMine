@@ -5,6 +5,8 @@
 - `exclude_identity` without `exclude_ids` or `exclude_targets` is now an error. It widens an exclusion, so alone it did
   nothing, without saying so.
 - Answers list the ids in `include_ids` and `exclude_ids` that are not in the release, as `unknown_ids`.
+- `/density` with a `region` also returns the distribution inside it, as `selected.counts`. `counts` is still over all
+  matches; the README said otherwise.
 
 ## 2.0 (2026-12-28)
 
