@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import replace
 
+import numpy as np
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
@@ -679,6 +680,36 @@ def test_pages_and_headers(c):
     assert c.get("/web/../app.py").status_code == 404 and c.get("/web/%2e%2e/app.py").status_code == 404
     assert c.get("/v2/api/info").headers["x-content-type-options"] == "nosniff"
     assert c.get("/v2/api/info").headers["cache-control"] == "no-store" and r.headers["cache-control"] == "no-cache"
+
+
+def test_density_inside_a_region(c):
+    """`selected.counts` is the distribution of the matches in the region; `counts` stays over all of them."""
+    q = {"sequence": "TLTGK", "window": 4, "residue": 1}
+    some = other = 0
+    for xr, yr in (([-65, -60], [-20, -15]), ([170, -65], [-180, 180]), ([-180, 0], [-15, -25])):
+        region = {"residue": 1, "x_range": xr, "y_range": yr}
+        plain = c.post("/v2/api/density", json=q).json()
+        d = c.post("/v2/api/density", json={**q, "region": region}).json()
+        assert {**d, "selected": 0} == {**plain, "selected": 0}
+        # The edges lie on the 5 degree bins: inside the rectangle the two are equal, and outside there is nothing
+        x_in, y_in = ([(-180 + 5 * k - lo) % 360 < ((hi - lo) % 360 or 360) for k in range(72)] for lo, hi in (xr, yr))
+        assert d["selected"]["counts"] == [[n if x_in[i] and y_in[j] else 0 for i, n in enumerate(row)]
+                                           for j, row in enumerate(plain["counts"])]
+        assert sum(map(sum, d["selected"]["counts"])) == d["selected"]["matches"]
+        some += 0 < d["selected"]["matches"] < d["matches"]
+        # Other angles, another residue: the pairs of the matches that /matches returns for the same region
+        far = {**region, "residue": 2}
+        d = c.post("/v2/api/density", json={**q, "x": "chi1", "y": "psi", "region": far}).json()["selected"]
+        want = np.zeros((72, 72), int)
+        for f in (0, 1):
+            page = {"sequence": "TLTGK", "window": 4, "frame": f, "limit": 1000, "region": far}
+            for m in c.post("/v2/api/matches", json=page).json()["matches"]:
+                x, y = (m["residues"][k][1 - f] for k in ("chi1", "psi"))
+                if x is not None and y is not None:
+                    want[int((y + 180) % 360 // 5), int((x + 180) % 360 // 5)] += 1
+        assert d["counts"] == want.tolist()
+        other += int(want.sum())
+    assert some == 3 and other
 
 
 def test_region(c):

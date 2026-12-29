@@ -56,9 +56,9 @@ class FilterModel(Strict):
     nonredundant: int | None = Field(None, description="Keep one chain per sequence cluster at this identity")
     models: str = Field("all", description="all or first")
     conformers: str = Field("first", description="first, major or all")
-    max_bfactor: float | None = None
-    min_occupancy: float | None = Field(None, ge=0, le=1)
-    exclude_modified: bool = False
+    max_bfactor: float | None = Field(None, description="For every residue of the match, not only the one asked about")
+    min_occupancy: float | None = Field(None, ge=0, le=1, description="For every residue of the match")
+    exclude_modified: bool = Field(False, description="Drop matches with a modified residue anywhere in the window")
 
 
 class Query(Strict):
@@ -69,7 +69,8 @@ class Query(Strict):
 
 
 class Region(Strict):
-    """Keep the matches whose angles at one residue lie in a rectangle of the plot."""
+    """The matches whose angles at one residue lie in a rectangle of the plot. /matches and /export return only those;
+    /density still counts all matches, and describes those in the rectangle as `selected`."""
     residue: int = Field(ge=0, description="Residue of the sequence, counted from 0")
     x: str = "phi"
     y: str = "psi"
@@ -89,13 +90,16 @@ class MatchQuery(FrameQuery):
 
 class DensityQuery(Query):
     residue: int = Field(ge=0, description="Residue of the sequence, counted from 0")
-    frame: int | None = Field(None, ge=0, description="One window; left out, all windows covering the residue")
+    frame: int | None = Field(None, ge=0, description="One window; left out, all windows covering the residue, and "
+                                                             "a residue found through several of them counts once for each")
     x: str = "phi"
     y: str = "psi"
     bins: int = 72
     fine_bins: int | None = Field(None, description="Also count in this many bins, as `fine_counts`, for smoothing")
-    points: int = Field(0, ge=0, le=5000, description="Also list the angle pairs, when there are at most this many")
-    region: Region | None = Field(None, description="Also count the matches in this region, as `selected`")
+    points: int = Field(0, ge=0, le=5000, description="Also list the angle pairs, when there are at most this many; "
+                                                          "null when there are more")
+    region: Region | None = Field(None, description="Also describe the matches in this region, as `selected`, with their own "
+                                                    "`counts`. `counts`, `fine_counts` and `points` stay over all matches")
 
 
 class StructureQuery(Query):
@@ -422,7 +426,7 @@ def router(state):
                 raise BadRequest("that window does not contain the residue")
             use = [q.frame]
         with reading(s, [frames[i] for i in use]):
-            total, fine, ss, n, points, found, parts, ss_in = 0, 0, 0, 0, [], [], [], 0
+            total, fine, ss, n, points, found, parts, ss_in, inside = 0, 0, 0, 0, [], [], [], 0, 0
             for i in use:
                 state.check_time()
                 m, off = s.find(frames[i], flt), q.residue - i
@@ -440,6 +444,7 @@ def router(state):
                     m = select(s, m, q.region, i, w)
                     parts.append(m)
                     ss_in = ss_in + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
+                    inside = inside + s.density(s.angle(q.x, m, off), s.angle(q.y, m, off), q.bins)
             pairs = int(total.sum())
             out = {**about(s, q), "residue": q.residue, "windows": list(use), "matches": n,
                    "clusters_90": s.distinct(found, 90), "x": q.x,
@@ -452,7 +457,8 @@ def router(state):
                 if not parts:
                     raise BadRequest("no window contains both residues")
                 both = Matches(*(np.concatenate([getattr(m, k) for m in parts]) for k in Matches.__slots__))
-                out["selected"] = {**s.counts(both), "clusters_90": s.distinct(parts, 90), **composition(ss_in)}
+                out["selected"] = {**s.counts(both), "clusters_90": s.distinct(parts, 90),
+                                   "counts": inside.tolist(), **composition(ss_in)}
         return out
 
     @r.post("/export")
