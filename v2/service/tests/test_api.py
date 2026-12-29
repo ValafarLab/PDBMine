@@ -127,6 +127,26 @@ def test_v2_protein(c, release):
     assert c.get("/v2/api/protein/1AW4").json()["chains"] == []
 
 
+def test_exclude_identity_widens_an_exclusion(c):
+    seq = "".join(c.get("/v2/api/protein/7EFD").json()["chains"][0]["residues"]["aa"])
+    q = {"sequence": seq[20:27], "window": 7}
+    ask = lambda **f: c.post("/v2/api/search", json={**q, "filters": f})
+    count = lambda **f: ask(**f).json()["frames"][0]["entries"]
+    assert count() == 2 and count(exclude_ids=["7EFD"]) == 1       # its homolog 1SRE is left
+    assert count(exclude_ids=["7EFD"], exclude_identity=30) == 0
+    for path in ("search", "structure", "matches", "density", "export"):
+        r = c.post("/v2/api/" + path, json={**q, **({"residue": 0} if path == "density" else {}), "filters": {"exclude_identity": 30}})
+        assert r.status_code == 400 and "exclude_ids or exclude_targets" in r.json()["error"], path
+
+
+def test_unknown_ids_are_listed(c):
+    q = {"sequence": "TLTG", "window": 4}
+    for path in ("search", "structure", "matches", "density"):
+        ask = lambda **f: c.post("/v2/api/" + path, json={**q, **({"residue": 0} if path == "density" else {}), "filters": f}).json()
+        assert ask()["unknown_ids"] == ask(exclude_ids=["1ejg", " 7EFD "])["unknown_ids"] == []
+        assert ask(include_ids=["1D3Z", "9zzz"], exclude_ids=["9ZZZ", "typo", "1EJG"])["unknown_ids"] == ["9ZZZ", "TYPO"]
+
+
 def test_v2_errors(c):
     q = {"sequence": "TLTG", "window": 4}
     for change in ({"sequence": ""}, {"sequence": "A*C"}, {"window": 0}, {"window": 5}, {"bogus": 1}, {"sequence": "A" * 5000},

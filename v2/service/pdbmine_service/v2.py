@@ -48,7 +48,8 @@ class FilterModel(Strict):
     include_ids: Texts = Field([], max_length=MAX_IDS)
     exclude_ids: Texts = Field([], max_length=MAX_IDS)
     exclude_identity: int | None = Field(None, description="Also drop chains sharing a sequence cluster at this "
-                                                           "percent identity with anything excluded")
+                                                           "percent identity with anything excluded; needs "
+                                                           "exclude_ids or exclude_targets")
     exclude_targets: str | None = Field(None, description="id returned by /targets")
     taxonomy_ids: Texts = Field([], max_length=1000)
     uniprot: Texts = Field([], max_length=1000)
@@ -279,10 +280,17 @@ def router(state):
             raise BadRequest("the window is longer than the sequence")
         f = q.filters.model_dump()
         uid = f.pop("exclude_targets")
+        if f["exclude_identity"] is not None and not f["exclude_ids"] and not uid:
+            raise BadRequest("exclude_identity needs exclude_ids or exclude_targets: it also drops the chains similar to "
+                             "those excluded")
         chains = tuple(targets.load(uid, s)[1].tolist()) if uid else ()
         flt = Filters(**{k: tuple(v) if isinstance(v, list) else v for k, v in f.items()}, exclude_chains=chains)
         s.chain_mask(flt)                       # reports a bad filter before any searching
         return s, [seq[i:i + q.window] for i in range(len(seq) - q.window + 1)], flt
+
+    def about(s, q):
+        """What every answer to a search starts with. Ids that are not entries match nothing, so they are listed."""
+        return {"release": s.ix.release, "unknown_ids": s.unknown_ids(q.filters.include_ids + q.filters.exclude_ids)}
 
     def frame_of(frames, i):
         if i >= len(frames):
@@ -350,7 +358,7 @@ def router(state):
             for f in seen:
                 state.check_time()
                 seen[f] = s.counts(s.find(f, flt))
-        return {"release": s.ix.release, "window": q.window,
+        return {**about(s, q), "window": q.window,
                 "frames": [{"frame": i, "sequence": f, **seen[f]} for i, f in enumerate(frames)],
                 "seconds": round(time.perf_counter() - t, 3)}
 
@@ -381,7 +389,7 @@ def router(state):
         if q.angles:
             for r, t in zip(out, turns.tolist()):
                 r["angles"] = t
-        return {"release": s.ix.release, "residues": out}
+        return {**about(s, q), "residues": out}
 
     @r.post("/matches")
     @heavy
@@ -396,8 +404,7 @@ def router(state):
                 raise BadRequest(f"a page can hold {cfg.max_page:,} residues; use a limit of "
                                  f"{cfg.max_page // len(frag)} or less for this window")
             page = Reader(s).matches(page, len(frag))
-        return {"release": s.ix.release, "frame": q.frame, "sequence": frag, "total": len(m), "offset": q.offset,
-                "matches": page}
+        return {**about(s, q), "frame": q.frame, "sequence": frag, "total": len(m), "offset": q.offset, "matches": page}
 
     @r.post("/density")
     @heavy
@@ -434,7 +441,7 @@ def router(state):
                     parts.append(m)
                     ss_in = ss_in + s.ss_counts(Matches(m.pos + off, m.conf, m.run), 1)[0]
             pairs = int(total.sum())
-            out = {"release": s.ix.release, "residue": q.residue, "windows": list(use), "matches": n,
+            out = {**about(s, q), "residue": q.residue, "windows": list(use), "matches": n,
                    "clusters_90": s.distinct(found, 90), "x": q.x,
                    "y": q.y, "bins": q.bins, "with_angles": pairs, "counts": total.tolist(), **composition(ss)}
             if q.fine_bins is not None:

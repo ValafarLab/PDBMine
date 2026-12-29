@@ -16,7 +16,7 @@ const FILTERS = lv => [
     ["max_r_free", "number", "Leaves out entries without an R-free"],
     ["include_ids", "list", "Only these PDB IDs"],
     ["exclude_ids", "list", "All but these PDB IDs"],
-    ["exclude_identity", lv, "Also leaves out chains in the same sequence cluster as an excluded entry, at this % identity"]]],
+    ["exclude_identity", lv, "Also leaves out chains in the same sequence cluster as an excluded entry, at this % identity; needs exclude_ids or exclude_targets"]]],
   ["Chains", [
     ["taxonomy_ids", "list", ["Source organisms, by NCBI taxonomy ID; see ", to("organisms", "Organisms")]],
     ["uniprot", "list", "UniProt accessions"],
@@ -33,7 +33,7 @@ const ENDPOINTS = [
   { id: "search", name: "Search", post: "search", purpose: "Matches, chains and entries per window", example: { ...BODY, filters: { max_resolution: 2.5, nonredundant: 90 } },
     fields: i => [["sequence", "text, required", `Up to ${plural(i.limits.sequence, "residue")}`], ["code_length", "1 or 3; default 1", "One-letter or three-letter codes"],
       ["window", `1 to ${i.limits.window}; default 5`, "Residues per window"], ["filters", "object", ["See ", to("filters", "Filters")]]],
-    more: [["Answer", [["frames", "list", "Per window: its number, its sequence, and how many matches, chains and entries it has"]]]] },
+    more: [["Answer", [["frames", "list", "Per window: its number, its sequence, and how many matches, chains and entries it has"], ["unknown_ids", "list", "IDs in include_ids or exclude_ids that are not in this release; also in the answers of Matches, Density and Structure"]]]] },
   { id: "matches", name: "Matches", post: "matches", purpose: "The matches of one window, with every value per residue", example: { ...BODY, frame: 6, limit: 2 },
     fields: () => [["frame", "number; default 0", "The window, counted from 0"], ["offset", "number; default 0", "Matches to skip"], ["limit", "1 to 1,000; default 50", "Matches to return"],
       ["region", "object", "Only matches whose angles at one residue lie in a rectangle"]],

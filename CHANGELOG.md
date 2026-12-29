@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `exclude_identity` without `exclude_ids` or `exclude_targets` is now an error. It widens an exclusion, so alone it did
+  nothing, without saying so.
+- Answers list the ids in `include_ids` and `exclude_ids` that are not in the release, as `unknown_ids`.
+
 ## 2.0 (2026-12-28)
 
 Version 2 is a new builder, a new service and a new website. Searches still work the same way: a sequence is cut into
